@@ -231,7 +231,6 @@ export default function ChatInput({
             <button
               type="button"
               onClick={isRecording ? stopRecording : startRecording}
-              disabled={!isOnline}
               aria-label={isRecording ? "Stop Recording" : "Record Voice Note"}
               className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#18181A]/80 backdrop-blur-xl border border-white/10 active:scale-[0.97] active:bg-white/10 md:hover:bg-white/10 shadow-lg disabled:opacity-40 ${isRecording ? 'text-red-500 animate-pulse' : 'text-[var(--cream)]'}`}
             >

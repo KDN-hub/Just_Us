@@ -11,9 +11,15 @@
 // ============================================================
 
 import Dexie, { type Table } from "dexie";
+import {
+  STATUS_RANK,
+  higherStatus,
+  normalizeRemoteStatus,
+  type LocalMessageStatus,
+} from "@/lib/messageStatus";
 
-/** 'pending' and 'failed' are local-only; Postgres only knows sent/delivered/read. */
-export type LocalMessageStatus = "pending" | "sent" | "delivered" | "read" | "failed";
+export { STATUS_RANK, higherStatus, normalizeRemoteStatus };
+export type { LocalMessageStatus };
 
 export interface LocalMessage {
   id: string;             // client-generated UUID — primary key everywhere
@@ -33,6 +39,32 @@ export interface OutboxEntry {
   attempts: number;
   next_attempt_at: number; // epoch ms
   last_error: string | null;
+  /** Set for permanent validation failures so the automatic drain skips them. */
+  last_error_kind?: string | null;
+}
+
+/**
+ * A media file waiting to reach Storage. Persisted before any network work so
+ * closing the app (or a failed upload) never loses the attachment or caption.
+ */
+export interface PendingUpload {
+  message_id: string;      // same id as the optimistic LocalMessage (PK)
+  conversation_id: string;
+  sender_id: string;
+  /** Final message type: image | video | audio | file. */
+  type: string;
+  file_name: string;       // deterministic storage object name (retry-safe)
+  /** Original file name shown in the bubble / download (not the storage key). */
+  display_name: string;
+  mime_type: string;
+  file_size: number;
+  blob: Blob;
+  caption: string | null;
+  created_at: string;
+  attempts: number;
+  next_attempt_at: number;
+  last_error: string | null;
+  last_error_kind?: string | null;
 }
 
 /** Small key/value table for sync bookkeeping (`cursor:<conv>`, `last_synced_at:<conv>`). */
@@ -59,11 +91,15 @@ export interface NewLocalMessage {
   sender_id: string;
   body: string;
   type: string;
+  /** Media rows start as 'uploading' so the outbox never sends their placeholder. */
+  status?: LocalMessageStatus;
+  created_at?: string;
 }
 
 class JustUsDB extends Dexie {
   messages!: Table<LocalMessage, string>;
   outbox!: Table<OutboxEntry, number>;
+  uploads!: Table<PendingUpload, string>;
   meta!: Table<MetaEntry, string>;
 
   constructor() {
@@ -75,6 +111,13 @@ class JustUsDB extends Dexie {
       outbox: "++id, message_id, next_attempt_at",
       meta: "&key",
     });
+    // v2 adds the durable media-upload queue. Existing rows are untouched.
+    this.version(2).stores({
+      messages: "&id, conversation_id, created_at, [conversation_id+created_at], status",
+      outbox: "++id, message_id, next_attempt_at",
+      uploads: "&message_id, next_attempt_at, created_at",
+      meta: "&key",
+    });
   }
 }
 
@@ -83,24 +126,7 @@ class JustUsDB extends Dexie {
 export const db = new JustUsDB();
 
 // ── Status ordering ─────────────────────────────────────────
-// When local and remote copies of a message disagree, the higher
-// rank wins — a status never moves backwards.
-const STATUS_RANK: Record<LocalMessageStatus, number> = {
-  failed: 0,
-  pending: 0,
-  sent: 1,
-  delivered: 2,
-  read: 3,
-};
-
-export function higherStatus(a: LocalMessageStatus, b: LocalMessageStatus): LocalMessageStatus {
-  return STATUS_RANK[b] > STATUS_RANK[a] ? b : a;
-}
-
-function normalizeRemoteStatus(status: string | null | undefined): LocalMessageStatus {
-  if (status === "delivered" || status === "read") return status;
-  return "sent";
-}
+// Rules live in lib/messageStatus.ts (pure, unit-tested).
 
 export function fromSupabaseRow(row: SupabaseMessageRow): LocalMessage {
   return {
@@ -124,6 +150,19 @@ export function getOldestLocalMessage(conversationId: string): Promise<LocalMess
   return db.messages
     .where("[conversation_id+created_at]")
     .between([conversationId, Dexie.minKey], [conversationId, Dexie.maxKey])
+    .first();
+}
+
+/**
+ * Oldest message that really exists in Postgres. Pending/failed/uploading rows
+ * carry device timestamps and (for retried messages) can predate the server
+ * history; paging from one of those would skip rows.
+ */
+export function getOldestSyncedLocalMessage(conversationId: string): Promise<LocalMessage | undefined> {
+  return db.messages
+    .where("[conversation_id+created_at]")
+    .between([conversationId, Dexie.minKey], [conversationId, Dexie.maxKey])
+    .filter((m) => m.status !== "pending" && m.status !== "uploading" && m.status !== "failed")
     .first();
 }
 
@@ -162,8 +201,8 @@ export function listPendingLocalMessages(conversationId: string, senderId: strin
 export async function saveLocalMessage(input: NewLocalMessage): Promise<LocalMessage> {
   const message: LocalMessage = {
     ...input,
-    created_at: new Date().toISOString(),
-    status: "pending",
+    created_at: input.created_at ?? new Date().toISOString(),
+    status: input.status ?? "pending",
   };
   await db.messages.put(message);
   return message;
@@ -183,10 +222,23 @@ export async function mergeRemoteMessages(rows: SupabaseMessageRow[]): Promise<v
         await db.messages.put(remote);
         continue;
       }
+      const mergedStatus = higherStatus(existing.status, remote.status);
+      // Realtime can deliver the same row more than once (reconnect echo).
+      // Avoid a pointless IndexedDB write → no redundant liveQuery render.
+      if (
+        existing.body === remote.body &&
+        existing.type === remote.type &&
+        existing.created_at === remote.created_at &&
+        existing.conversation_id === remote.conversation_id &&
+        existing.sender_id === remote.sender_id &&
+        existing.status === mergedStatus
+      ) {
+        continue;
+      }
       await db.messages.put({
         ...existing,
         ...remote,
-        status: higherStatus(existing.status, remote.status),
+        status: mergedStatus,
       });
     }
   });
@@ -226,7 +278,21 @@ export async function markLocalMessagesStatus(ids: string[], status: LocalMessag
 
 /** Back to the clock icon while a manual retry is in flight. */
 export async function markMessagePending(id: string): Promise<void> {
-  await db.messages.update(id, { status: "pending" });
+  const existing = await db.messages.get(id);
+  if (!existing) return;
+  // A stale tap must never undo a server-confirmed status.
+  if (STATUS_RANK[existing.status] < STATUS_RANK.sent) {
+    await db.messages.update(id, { status: "pending" });
+  }
+}
+
+/** A durable upload is being attempted again. */
+export async function markMessageUploading(id: string): Promise<void> {
+  const existing = await db.messages.get(id);
+  if (!existing) return;
+  if (STATUS_RANK[existing.status] < STATUS_RANK.sent) {
+    await db.messages.update(id, { status: "uploading" });
+  }
 }
 
 // ── Outbox ──────────────────────────────────────────────────
@@ -263,6 +329,81 @@ export async function removeOutbox(id: number): Promise<void> {
   await db.outbox.delete(id);
 }
 
+// ── Durable media upload queue ──────────────────────────────
+
+export function listPendingUploads(): Promise<PendingUpload[]> {
+  return db.uploads.orderBy("next_attempt_at").toArray();
+}
+
+export function getPendingUpload(messageId: string): Promise<PendingUpload | undefined> {
+  return db.uploads.get(messageId);
+}
+
+export function hasPendingUpload(messageId: string): Promise<boolean> {
+  return db.uploads.get(messageId).then((upload) => Boolean(upload));
+}
+
+/** Store the blob + optimistic message in one transaction where possible. */
+export async function savePendingUpload(
+  upload: PendingUpload,
+  message: NewLocalMessage,
+): Promise<void> {
+  await db.transaction("rw", db.messages, db.uploads, async () => {
+    await db.messages.put({
+      ...message,
+      created_at: message.created_at ?? upload.created_at,
+      status: message.status ?? "uploading",
+    });
+    await db.uploads.put(upload);
+  });
+}
+
+export async function updatePendingUpload(
+  messageId: string,
+  patch: Partial<PendingUpload>,
+): Promise<void> {
+  await db.uploads.update(messageId, patch);
+}
+
+/** Upload succeeded: swap the local marker for the public URL, then let the outbox send it. */
+export async function finishPendingUpload(
+  messageId: string,
+  body: string,
+  type: string,
+): Promise<void> {
+  // One transaction: swap the local marker for the real URL, drop the durable
+  // blob, and enqueue the send. A quota error therefore leaves the upload in
+  // place for a manual retry instead of leaving a pending message with no
+  // outbox row (which could otherwise wait for the next safety sync).
+  await db.transaction("rw", db.messages, db.uploads, db.outbox, async () => {
+    const message = await db.messages.get(messageId);
+    const shouldQueue = !!message && STATUS_RANK[message.status] < STATUS_RANK.sent;
+    if (message) {
+      const status = shouldQueue ? "pending" : message.status;
+      await db.messages.update(messageId, { body, type, status });
+    }
+    await db.uploads.delete(messageId);
+
+    const stale = await db.outbox.where("message_id").equals(messageId).toArray();
+    for (const entry of stale) {
+      if (entry.id !== undefined) await db.outbox.delete(entry.id);
+    }
+    if (shouldQueue) {
+      await db.outbox.add({
+        message_id: messageId,
+        created_at: new Date().toISOString(),
+        attempts: 0,
+        next_attempt_at: Date.now(),
+        last_error: null,
+      });
+    }
+  });
+}
+
+export async function removePendingUpload(messageId: string): Promise<void> {
+  await db.uploads.delete(messageId);
+}
+
 // ── Meta (sync cursor) ──────────────────────────────────────
 
 async function setMeta(key: string, value: string): Promise<void> {
@@ -290,11 +431,32 @@ export function setLastSyncedAt(conversationId: string, at: string): Promise<voi
   return setMeta(`last_synced_at:${conversationId}`, at);
 }
 
+/**
+ * The local cache belongs to exactly one app user. If another account signs in
+ * on this device (after a sign-out that failed to finish), wipe it before any
+ * screen can render one person's messages for the other.
+ */
+export async function ensureLocalDataOwner(userId: string): Promise<void> {
+  const key = "owner:user_id";
+  const owner = await getMeta(key);
+  if (owner === userId) return;
+  if (owner !== null) {
+    await db.transaction("rw", db.messages, db.outbox, db.uploads, db.meta, async () => {
+      await db.messages.clear();
+      await db.outbox.clear();
+      await db.uploads.clear();
+      await db.meta.clear();
+    });
+  }
+  await setMeta(key, userId);
+}
+
 /** Debug helper: wipe the local database (next sync re-backfills from Postgres). */
 export async function clearLocalData(): Promise<void> {
-  await db.transaction("rw", db.messages, db.outbox, db.meta, async () => {
+  await db.transaction("rw", db.messages, db.outbox, db.uploads, db.meta, async () => {
     await db.messages.clear();
     await db.outbox.clear();
+    await db.uploads.clear();
     await db.meta.clear();
   });
 }

@@ -1,5 +1,11 @@
 const runtimeCaching = require("next-pwa/cache");
 
+// Private data must never enter CacheStorage. Workbox's default "cross-origin"
+// NetworkFirst rule would otherwise cache Supabase REST JSON and signed media
+// responses; next-pwa's image rule would do the same for storage images.
+// The matcher is written without closure variables because Workbox serializes
+// it into the generated service worker.
+
 // Phase 6: on-demand bundle audit — PowerShell: $env:ANALYZE='true'; npm run build.
 // Writes .next/analyze/*.json (kept off otherwise).
 let withBundleAnalyzer = (config) => config;
@@ -37,6 +43,21 @@ const withPWA = require("next-pwa")({
   // live in their own long-lived cache instead of the generic 24h bucket,
   // with a shorter network timeout so the offline shell shows up fast.
   runtimeCaching: [
+    {
+      // No private API/Storage response may be cached on disk. This rule is
+      // first so it wins over next-pwa's cross-origin/image defaults.
+      urlPattern: ({ url }) =>
+        url.hostname.endsWith(".supabase.co") ||
+        url.hostname.endsWith(".supabase.in") ||
+        url.pathname.startsWith("/api/") ||
+        url.pathname.includes("/storage/v1/") ||
+        url.pathname.includes("/rest/v1/") ||
+        url.pathname.includes("/auth/v1/") ||
+        url.pathname.includes("/realtime/v1/"),
+      handler: "NetworkOnly",
+      method: "GET",
+      options: {},
+    },
     {
       urlPattern: ({ request, url }) => request.mode === "navigate" && url.origin === self.location.origin,
       handler: "NetworkFirst",

@@ -5,7 +5,9 @@ import { useState, useRef, useEffect, useMemo, memo } from "react";
 import dynamic from "next/dynamic";
 const EmojiPicker = dynamic(() => import('emoji-picker-react'), { ssr: false });
 import { m, AnimatePresence } from "framer-motion";
+import { useLiveQuery } from "dexie-react-hooks";
 import Avatar from "@/components/Avatar";
+import { db } from "@/lib/db";
 import type { MediaViewerItem } from "@/components/chat/MediaViewer";
 import { downloadMediaFile } from "@/lib/media";
 
@@ -20,6 +22,8 @@ interface MessageBubbleProps {
   /** Only passed for own messages — drives the tick indicator. */
   status?: "sent" | "delivered" | "read";
   queued?: boolean;
+  /** Automatic retry after at least one failed attempt. */
+  retrying?: boolean;
   /** Send failed after a real attempt — shows a tap-to-retry icon instead of ticks. */
   failed?: boolean;
   /** Called when the user taps the retry icon on a failed message. */
@@ -57,27 +61,36 @@ interface MessageBubbleProps {
   partnerName?: string;
 }
 
-const MessageStatusTicks = ({ status, queued, failed, onRetry, className = "" }: { status?: string, queued?: boolean, failed?: boolean, onRetry?: () => void, className?: string }) => {
+const MessageStatusTicks = ({ status, queued, retrying, failed, onRetry, className = "" }: { status?: string, queued?: boolean, retrying?: boolean, failed?: boolean, onRetry?: () => void, className?: string }) => {
   if (failed) {
     return (
       <button
         type="button"
-        onClick={(e) => { e.stopPropagation(); onRetry?.(); }}
+        onClick={(e) => { e.preventDefault(); e.stopPropagation(); onRetry?.(); }}
         aria-label="Message not sent — tap to retry"
         title="Tap to retry"
-        className="-m-1.5 inline-flex items-center justify-center rounded-full p-1.5 text-red-300 active:scale-90"
+        className="-m-1.5 pointer-events-auto inline-flex items-center justify-center rounded-full p-1.5 text-red-300 active:scale-90"
       >
         <RotateCcw className={className} strokeWidth={2.5} />
       </button>
     );
   }
-  if (queued) return <Clock className={`h-[14px] w-[14px] text-white/60 ${className}`} strokeWidth={2} />;
+  if (queued) {
+    if (retrying) {
+      return (
+        <span title="Retrying…" aria-label="Retrying">
+          <RotateCcw className={`h-[14px] w-[14px] animate-spin text-white/60 ${className}`} strokeWidth={2.2} />
+        </span>
+      );
+    }
+    return <Clock className={`h-[14px] w-[14px] text-white/60 ${className}`} strokeWidth={2} />;
+  }
   if (status === "read") return <CheckCheck className={`h-[16px] w-[16px] text-[#F5C842] ${className}`} strokeWidth={2.5} />;
   if (status === "delivered") return <CheckCheck className={`h-[16px] w-[16px] text-white/80 ${className}`} strokeWidth={2.5} />;
   return <Check className={`h-[16px] w-[16px] text-white/80 ${className}`} strokeWidth={2.5} />;
 };
 
-const AudioPlayer = ({ url, isMine, timestamp, status, queued, failed, onRetry, myAvatarUrl, partnerAvatarUrl, partnerInitial, partnerColor }: { url: string, isMine: boolean, timestamp: string, status?: string, queued?: boolean, failed?: boolean, onRetry?: () => void, myAvatarUrl?: string | null, partnerAvatarUrl?: string | null, partnerInitial?: string, partnerColor?: string }) => {
+const AudioPlayer = ({ url, isMine, timestamp, status, queued, retrying, failed, onRetry, myAvatarUrl, partnerAvatarUrl, partnerInitial, partnerColor }: { url: string, isMine: boolean, timestamp: string, status?: string, queued?: boolean, retrying?: boolean, failed?: boolean, onRetry?: () => void, myAvatarUrl?: string | null, partnerAvatarUrl?: string | null, partnerInitial?: string, partnerColor?: string }) => {
   const [isPlaying, setIsPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -184,7 +197,7 @@ const AudioPlayer = ({ url, isMine, timestamp, status, queued, failed, onRetry, 
           <div className="flex items-center gap-1 shrink-0">
             <span>{formatTimeLocal(timestamp)}</span>
             {isMine && status && (
-              <MessageStatusTicks status={status} queued={queued} failed={failed} onRetry={onRetry} className="h-3.5 w-3.5" />
+              <MessageStatusTicks status={status} queued={queued} retrying={retrying} failed={failed} onRetry={onRetry} className="h-3.5 w-3.5" />
             )}
           </div>
         </div>
@@ -224,6 +237,38 @@ function formatTime(iso: string): string {
   });
 }
 
+/** Pending media rows carry `UPLOAD:<messageId>` (possibly behind VIDEO_URL:). */
+function localUploadId(content: string): string | null {
+  const match = content.match(/UPLOAD:([0-9a-zA-Z-]+)/);
+  return match?.[1] ?? null;
+}
+
+// 1×1 transparent GIF: shown for the few frames before the blob URL exists
+// instead of a broken-image icon.
+const LOCAL_MEDIA_PLACEHOLDER =
+  "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
+
+/** Turn the persisted blob into a temporary object URL the bubble can render. */
+function useLocalUpload(messageId: string | null): { url: string | null; caption: string | null } {
+  const upload = useLiveQuery(async () => {
+    if (!messageId) return undefined;
+    return db.uploads.get(messageId);
+  }, [messageId]);
+  const [url, setUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!upload?.blob) {
+      setUrl(null);
+      return;
+    }
+    const objectUrl = URL.createObjectURL(upload.blob);
+    setUrl(objectUrl);
+    return () => URL.revokeObjectURL(objectUrl);
+  }, [upload?.blob]);
+
+  return { url, caption: upload?.caption ?? null };
+}
+
 const MessageBubble = memo(function MessageBubble({
   id,
   content,
@@ -231,6 +276,7 @@ const MessageBubble = memo(function MessageBubble({
   timestamp,
   status,
   queued = false,
+  retrying = false,
   failed = false,
   onRetry,
   type = "text",
@@ -272,6 +318,9 @@ const MessageBubble = memo(function MessageBubble({
   const [menuPlacement, setMenuPlacement] = useState<'bottom' | 'top'>('bottom');
   const pressTimerRef = useRef<NodeJS.Timeout | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const pendingUploadId = localUploadId(content);
+  const localUpload = useLocalUpload(pendingUploadId);
+  const localUploadUrl = localUpload.url;
 
   // Close menus & fullscreen viewer on Escape key
   useEffect(() => {
@@ -350,6 +399,15 @@ const MessageBubble = memo(function MessageBubble({
     const parts = actualContent.split("|CAPTION:");
     actualContent = parts[0];
     captionText = parts.slice(1).join("|CAPTION:");
+  }
+
+  if (pendingUploadId) {
+    const resolved = localUploadUrl || LOCAL_MEDIA_PLACEHOLDER;
+    const marker = `UPLOAD:${pendingUploadId}`;
+    actualContent = actualContent.split(marker).join(resolved);
+    if (isFile) fileUrl = fileUrl.split(marker).join(resolved);
+    // The caption lives in the upload queue until the URL is swapped in.
+    if (!captionText && localUpload.caption) captionText = localUpload.caption;
   }
 
   const deckItems = useMemo(() => {
@@ -604,7 +662,7 @@ const MessageBubble = memo(function MessageBubble({
                       <div className="bg-[#121212] text-white px-2 py-0.5 rounded-full text-[11.5px] absolute -bottom-1.5 -right-1.5 flex items-center gap-1 z-40 pointer-events-none shadow-lg">
                         <span>{formatTime(timestamp)}</span>
                         {isMine && status && (
-                          <MessageStatusTicks status={status} queued={queued} failed={failed} onRetry={onRetry} className="h-3.5 w-3.5" />
+                          <MessageStatusTicks status={status} queued={queued} retrying={retrying} failed={failed} onRetry={onRetry} className="h-3.5 w-3.5" />
                         )}
                       </div>
                     </div>
@@ -630,7 +688,7 @@ const MessageBubble = memo(function MessageBubble({
                   <div className="bg-[#121212] text-white px-2 py-0.5 rounded-full text-[11px] absolute bottom-1.5 right-1.5 flex items-center gap-1 z-10 pointer-events-none shadow-md">
                     <span>{formatTime(timestamp)}</span>
                     {isMine && status && (
-                      <MessageStatusTicks status={status} queued={queued} failed={failed} onRetry={onRetry} className="h-3.5 w-3.5" />
+                      <MessageStatusTicks status={status} queued={queued} retrying={retrying} failed={failed} onRetry={onRetry} className="h-3.5 w-3.5" />
                     )}
                   </div>
                 </div>
@@ -659,7 +717,7 @@ const MessageBubble = memo(function MessageBubble({
                     )}
                     <span className={`text-[11.5px] font-medium tracking-tight ${isMine ? 'text-white/70' : 'text-[#7FE283]'}`}>{formatTime(timestamp)}</span>
                     {isMine && status && !isActuallyDeleted && (
-                      <MessageStatusTicks status={status} queued={queued} failed={failed} onRetry={onRetry} className="h-3.5 w-3.5 shrink-0" />
+                      <MessageStatusTicks status={status} queued={queued} retrying={retrying} failed={failed} onRetry={onRetry} className="h-3.5 w-3.5 shrink-0" />
                     )}
                   </span>
                 </div>
@@ -680,7 +738,7 @@ const MessageBubble = memo(function MessageBubble({
                     <div className="bg-[#121212] text-white px-2 py-0.5 rounded-full text-[11.5px] absolute bottom-1.5 right-1.5 flex items-center gap-1 z-10 pointer-events-none">
                       <span>{formatTime(timestamp)}</span>
                       {isMine && status && (
-                        <MessageStatusTicks status={status} queued={queued} failed={failed} onRetry={onRetry} className="h-3.5 w-3.5" />
+                        <MessageStatusTicks status={status} queued={queued} retrying={retrying} failed={failed} onRetry={onRetry} className="h-3.5 w-3.5" />
                       )}
                     </div>
                   </div>
@@ -701,7 +759,7 @@ const MessageBubble = memo(function MessageBubble({
                     )}
                     <span className={`text-[11.5px] font-medium tracking-tight ${isMine ? 'text-white/70' : 'text-[#7FE283]'}`}>{formatTime(timestamp)}</span>
                     {isMine && status && !isActuallyDeleted && (
-                      <MessageStatusTicks status={status} queued={queued} failed={failed} onRetry={onRetry} className="h-3.5 w-3.5 shrink-0" />
+                      <MessageStatusTicks status={status} queued={queued} retrying={retrying} failed={failed} onRetry={onRetry} className="h-3.5 w-3.5 shrink-0" />
                     )}
                   </span>
                 </div>
@@ -712,7 +770,7 @@ const MessageBubble = memo(function MessageBubble({
                     <div className="bg-[#121212] text-white px-2 py-0.5 rounded-full text-[11.5px] absolute bottom-1.5 right-1.5 flex items-center gap-1 z-10 pointer-events-none">
                       <span>{formatTime(timestamp)}</span>
                       {isMine && status && (
-                        <MessageStatusTicks status={status} queued={queued} failed={failed} onRetry={onRetry} className="h-3.5 w-3.5" />
+                        <MessageStatusTicks status={status} queued={queued} retrying={retrying} failed={failed} onRetry={onRetry} className="h-3.5 w-3.5" />
                       )}
                     </div>
                   </VideoPlayer>
@@ -732,14 +790,14 @@ const MessageBubble = memo(function MessageBubble({
                   <span className="absolute bottom-[4px] right-[7px] flex items-center gap-1 select-none pointer-events-none">
                     {isEdited && <span className="text-[10.5px] text-white/45 italic mr-0.5">Edited</span>}
                     <span className={`text-[11.5px] font-medium tracking-tight ${isMine ? 'text-white/70' : 'text-[#7FE283]'}`}>{formatTime(timestamp)}</span>
-                    {isMine && status && <MessageStatusTicks status={status} queued={queued} failed={failed} onRetry={onRetry} className="h-3.5 w-3.5 shrink-0" />}
+                    {isMine && status && <MessageStatusTicks status={status} queued={queued} retrying={retrying} failed={failed} onRetry={onRetry} className="h-3.5 w-3.5 shrink-0" />}
                   </span>
                 </a>
               </div>
             ) : actualType === "audio" ? (
               <div className={`flex flex-col w-[240px] xs:w-[255px] sm:w-[270px] max-w-[calc(100vw-65px)] min-w-0 ${replyToText && !isActuallyDeleted ? (isMine ? 'bg-[#bc1529] text-white border-[#bc1529]' : 'bg-[#1C1C1E] text-white border-[#2C2C2E]') + ' p-1 rounded-[10px] border shadow-[0_4px_16px_rgba(0,0,0,0.22)]' : ''}`}>
                 {renderQuotedReply("w-full")}
-                <AudioPlayer url={actualContent} isMine={isMine} timestamp={timestamp} status={status} queued={queued} failed={failed} onRetry={onRetry} myAvatarUrl={myAvatarUrl} partnerAvatarUrl={partnerAvatarUrl} partnerInitial={partnerInitial} partnerColor={partnerColor} />
+                <AudioPlayer url={actualContent} isMine={isMine} timestamp={timestamp} status={status} queued={queued} retrying={retrying} failed={failed} onRetry={onRetry} myAvatarUrl={myAvatarUrl} partnerAvatarUrl={partnerAvatarUrl} partnerInitial={partnerInitial} partnerColor={partnerColor} />
               </div>
             ) : (
               <div
@@ -770,7 +828,7 @@ const MessageBubble = memo(function MessageBubble({
                   )}
                   <span className={`text-[11.5px] font-medium tracking-tight ${isMine ? 'text-white/70' : 'text-[#7FE283]'}`}>{formatTime(timestamp)}</span>
                   {isMine && status && !isActuallyDeleted && (
-                    <MessageStatusTicks status={status} queued={queued} failed={failed} onRetry={onRetry} className="h-3.5 w-3.5 shrink-0" />
+                    <MessageStatusTicks status={status} queued={queued} retrying={retrying} failed={failed} onRetry={onRetry} className="h-3.5 w-3.5 shrink-0" />
                   )}
                 </span>
               </div>

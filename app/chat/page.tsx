@@ -25,6 +25,12 @@ import { useMessages } from "@/hooks/useMessages";
 import { useSyncEngine } from "@/hooks/useSyncEngine";
 import { getLatestEditContent, getLocalMessage } from "@/lib/db";
 import { retryOutboxMessage, sendLocalMessage } from "@/lib/sync";
+import { queueMediaMessage, retryMediaUpload } from "@/lib/mediaQueue";
+import {
+  getEmptyUploadSnapshot,
+  getUploadSnapshot,
+  subscribeUploads,
+} from "@/lib/uploadProgress";
 import { sendRealtimeBroadcast } from "@/lib/realtime";
 import { toggleFavoriteSticker, fetchFavoriteStickers } from "@/lib/stickers";
 
@@ -99,6 +105,11 @@ export default function Chat() {
   const [infoMessageId, setInfoMessageId] = useState<string | null>(null);
   const [showPinnedModal, setShowPinnedModal] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const uploads = useSyncExternalStore(
+    subscribeUploads,
+    getUploadSnapshot,
+    getEmptyUploadSnapshot,
+  );
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedMessageIds, setSelectedMessageIds] = useState<string[]>([]);
   const [deletedForMe, setDeletedForMe] = useState<string[]>(() => {
@@ -242,72 +253,27 @@ export default function Chat() {
       });
     } catch (err) {
       console.error(err);
+      showToast("Could not save this sticker on the device.", "error");
     }
   };
 
   const uploadMedia = async (file: File | Blob, type: string, caption?: string) => {
     try {
-      let ext = 'bin';
-      const fileNameProp = (file as File).name;
-      if (fileNameProp && fileNameProp.includes('.')) {
-        ext = fileNameProp.split('.').pop()?.toLowerCase() || 'bin';
-      } else if (file.type) {
-        if (file.type.includes('jpeg') || file.type.includes('jpg')) ext = 'jpg';
-        else if (file.type.includes('png')) ext = 'png';
-        else if (file.type.includes('webp')) ext = 'webp';
-        else if (file.type.includes('gif')) ext = 'gif';
-        else if (file.type.includes('mp4')) ext = 'mp4';
-        else if (file.type.includes('quicktime')) ext = 'mov';
-        else if (file.type.includes('webm')) {
-          ext = type === 'audio' ? 'webm' : type === 'image' ? 'jpg' : 'webm';
-        }
-      } else {
-        if (type === 'image') ext = 'jpg';
-        else if (type === 'video') ext = 'mp4';
-        else if (type === 'audio') ext = 'webm';
-      }
-      const fileName = `${generateUUID()}.${ext}`;
-      
-      const { data, error } = await supabase.storage.from('chat_media').upload(fileName, file);
-      if (error) {
-        if (error.message.includes('Bucket not found') || error.message.includes('The resource was not found')) {
-          alert('Storage bucket "chat_media" not found. Please create it in Supabase.');
-        } else {
-          console.error('[chat] Upload error:', error);
-          alert('Failed to upload media.');
-        }
-        return;
-      }
-      
-      const { data: publicData } = supabase.storage.from('chat_media').getPublicUrl(fileName);
-      const url = publicData.publicUrl;
-      
-      let dbType = type === 'image' ? 'image' : 'text';
-      let dbContent = url;
-      if (type === 'audio') dbContent = `AUDIO_URL:${url}`;
-      if (type === 'video') dbContent = `VIDEO_URL:${url}`;
-      if (type === 'file') {
-        const origName = (file as File).name || 'Document';
-        const origSize = (file as File).size || 0;
-        dbContent = `FILE_URL:${url}|${origName}|${origSize}`;
-      }
-      if (caption && caption.trim()) {
-        if (type === 'image' || type === 'video') {
-          dbContent = `${dbContent}|CAPTION:${caption.trim()}`;
-        }
-      }
-      
-      // The file is already in storage; the message row goes to Dexie first.
-      await sendLocalMessage({
-        id: generateUUID(),
-        conversation_id: CONVERSATION_ID,
-        sender_id: myId,
-        body: dbContent,
-        type: dbType,
+      // Persist the blob + optimistic bubble first; upload happens in the
+      // background and survives refresh/close/network loss.
+      await queueMediaMessage({
+        file,
+        type,
+        caption,
+        conversationId: CONVERSATION_ID,
+        senderId: myId,
       });
     } catch (err) {
-      console.error(err);
-      alert('An error occurred during upload.');
+      console.error("[chat] media queue failed:", err);
+      showToast(
+        err instanceof Error ? err.message : "Could not queue this file.",
+        "error",
+      );
     }
   };
 
@@ -579,12 +545,22 @@ export default function Chat() {
     }
 
     // Local write is what makes the bubble appear; the network push happens behind it.
+    const previousEditing = editingMessage;
+    const previousReplying = replyingTo;
     void sendLocalMessage({
       id: generateUUID(),
       conversation_id: CONVERSATION_ID,
       sender_id: myId,
       body: text,
       type: 'text',
+    }).catch((error) => {
+      // Dexie refused the write (quota/private mode): keep the user's words
+      // instead of clearing the composer and silently losing the message.
+      console.error("[chat] local save failed:", error);
+      setDraft((current) => current || rawText);
+      if (previousEditing) setEditingMessage((current) => current ?? previousEditing);
+      if (previousReplying) setReplyingTo((current) => current ?? previousReplying);
+      showToast("Could not save this message on the device. Free some storage and retry.", "error");
     });
     inputRef.current?.focus();
 
@@ -594,16 +570,24 @@ export default function Chat() {
       typingTimeoutRef.current = null;
     }
     sendRealtimeBroadcast("typing", { userId: myId, isTyping: false });
-  }, [draft, myId, editingMessage, replyingTo]);
+  }, [draft, myId, editingMessage, replyingTo, showToast]);
 
-  // Tap-to-retry on a failed message: requeue it and attempt the send again now.
+  // Tap-to-retry on a failed message: media goes back to the upload queue,
+  // text goes back to the outbox.
   const handleRetrySend = useCallback((messageId: string) => {
-    void retryOutboxMessage(messageId, CONVERSATION_ID, myId);
-  }, [myId]);
+    void (async () => {
+      try {
+        if (await retryMediaUpload(messageId)) return;
+        await retryOutboxMessage(messageId, CONVERSATION_ID, myId);
+      } catch (error) {
+        console.error("[chat] retry failed:", error);
+        showToast("Could not retry. Check your connection and try again.", "error");
+      }
+    })();
+  }, [myId, showToast]);
 
   const handleNudge = () => {
-    if (!isOnline) return;
-
+    // Still queue the message while offline; only the live toast needs a socket.
     sendRealtimeBroadcast("nudge", {
       userId: myId,
       userName: typeof window !== 'undefined' ? localStorage.getItem('user_name') || 'Your partner' : 'Your partner',
@@ -615,6 +599,9 @@ export default function Chat() {
       sender_id: myId,
       body: "NUDGE_PING_💖",
       type: 'text',
+    }).catch((error) => {
+      console.error("[chat] nudge save failed:", error);
+      showToast("Could not save the nudge on this device.", "error");
     });
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   };
@@ -945,10 +932,15 @@ export default function Chat() {
       .filter((c) => c.status !== null)
       .map((c) => ({ kind: "call" as const, data: c, time: c.started_at })),
   ].sort((a, b) => {
-    const pa = a.kind === "message" && a.data.pending ? 1 : 0;
-    const pb = b.kind === "message" && b.data.pending ? 1 : 0;
-    if (pa !== pb) return pa - pb;
-    return new Date(a.time).getTime() - new Date(b.time).getTime();
+    // Pending messages belong where they were written, not glued to the bottom.
+    // A message queued offline at 14:02 should stay between 14:01 and 14:03
+    // while its retry is in flight.
+    const ta = new Date(a.time).getTime();
+    const tb = new Date(b.time).getTime();
+    if (ta !== tb) return ta - tb;
+    const ida = a.kind === "message" ? a.data.id : `call-${a.data.id}`;
+    const idb = b.kind === "message" ? b.data.id : `call-${b.data.id}`;
+    return ida.localeCompare(idb);
   });
 
     return { realMessages: _realMessages, pinnedMessages: _pinnedMessages, timeline: _timeline, pinsMap, getMessageSnippet };
@@ -1111,6 +1103,51 @@ export default function Chat() {
         <div className="flex shrink-0 items-center justify-center gap-2 bg-[#5C4A10] px-4 py-2">
           <span className="h-2 w-2 animate-pulse rounded-full bg-[#F5C842]" />
           <span className="text-[13px] font-medium text-[#F5C842]">Waiting for network…</span>
+        </div>
+      )}
+
+      {uploads.length > 0 && (
+        <div className="pointer-events-none fixed inset-x-0 bottom-24 z-[110] flex flex-col items-center gap-2 px-4">
+          {uploads.slice(0, 2).map((upload) => {
+            const isFailed = upload.state === "failed";
+            return (
+              <button
+                key={upload.id}
+                type="button"
+                onClick={() => {
+                  if (isFailed) {
+                    void retryMediaUpload(upload.id).catch((error) => {
+                      console.error("[chat] media retry failed:", error);
+                      showToast("Could not retry this upload.", "error");
+                    });
+                  }
+                }}
+                className={`pointer-events-auto flex max-w-[min(420px,calc(100vw-32px))] items-center gap-2.5 rounded-full border px-4 py-2.5 text-left text-[12px] shadow-lg backdrop-blur-xl active:scale-[0.99] ${
+                  isFailed
+                    ? "border-[#E06A6A]/50 bg-[#3A1A1A]/90 text-white"
+                    : "border-white/10 bg-[#18181A]/90 text-white/85"
+                }`}
+                aria-label={isFailed ? "Retry media upload" : "Media upload in progress"}
+                title={upload.error ?? undefined}
+              >
+                <span
+                  className={`h-2 w-2 shrink-0 rounded-full ${
+                    isFailed ? "bg-[#E06A6A]" : "animate-pulse bg-[var(--gold)]"
+                  }`}
+                />
+                <span className="min-w-0 flex-1 truncate">
+                  {isFailed
+                    ? "Upload failed — tap to retry"
+                    : upload.state === "queued"
+                      ? `Queued: ${upload.name}`
+                      : `Uploading ${upload.name}`}
+                </span>
+                {upload.state === "uploading" && upload.percent !== null && (
+                  <span className="shrink-0 tabular-nums text-white/55">{upload.percent}%</span>
+                )}
+              </button>
+            );
+          })}
         </div>
       )}
 

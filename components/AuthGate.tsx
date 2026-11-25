@@ -3,7 +3,10 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
-import { hasLocalPin, isUnlocked, loadProfile, markSetupComplete } from "@/lib/auth";
+import { hasLocalPin, isUnlocked, loadProfile, lockApp, markSetupComplete, wipePrivateLocalStorage } from "@/lib/auth";
+import { clearLocalData, ensureLocalDataOwner } from "@/lib/db";
+import { clearPrivateCaches } from "@/lib/pwa";
+import { clearAllUploads } from "@/lib/uploadProgress";
 
 // Remembered for the lifetime of this page session (cleared on sign-out/full reload),
 // so AuthGate can paint an already-verified gated screen immediately instead of
@@ -39,6 +42,15 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
       if (!hasLocalPin()) { sessionVerified = false; setReady(false); router.replace("/onboarding/pin-setup"); return; }
       if (!isUnlocked())  { sessionVerified = false; setReady(false); router.replace("/login"); return; }
 
+      // The Dexie cache is per-person. If this device last belonged to a
+      // different app user, wipe it before any chat screen can render.
+      try {
+        await ensureLocalDataOwner(profile.id);
+      } catch (error) {
+        console.warn("[auth] local cache ownership check failed:", error);
+      }
+      if (cancelled) return;
+
       markSetupComplete();
       sessionVerified = true;
       setReady(true);
@@ -49,6 +61,12 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
       if (event === "SIGNED_OUT") {
         sessionVerified = false;
         setReady(false);
+        // A session revoked server-side never went through signOutAndWipe.
+        lockApp();
+        void clearLocalData().catch(() => {});
+        void clearPrivateCaches().catch(() => {});
+        wipePrivateLocalStorage();
+        clearAllUploads();
         router.replace("/signin");
       }
     });

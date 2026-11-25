@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { supabase } from '@/lib/supabase';
 import {
-  getOldestLocalMessage,
+  getOldestSyncedLocalMessage,
   mergeRemoteMessages,
   type SupabaseMessageRow,
 } from '@/lib/db';
@@ -23,6 +23,8 @@ export interface Message {
   created_at: string;
   pending?: boolean;
   queued?: boolean;
+  /** Automatic retry is in progress after at least one failed attempt. */
+  retrying?: boolean;
   /** Send failed after a real attempt — the bubble shows a tap-to-retry icon. */
   failed?: boolean;
   reactions?: Record<string, string>; // sender_id -> emoji
@@ -136,32 +138,45 @@ export const useChatStore = create<ChatState>((set, get) => ({
   loadOlderMessages: async () => {
     const { isLoadingOlder, hasMoreMessages } = get();
     if (isLoadingOlder || !hasMoreMessages) return;
+    // Never make the user wait on a request we know cannot succeed.
+    if (typeof navigator !== "undefined" && !navigator.onLine) return;
 
     set({ isLoadingOlder: true });
 
-    const oldest = await getOldestLocalMessage(CONVERSATION_ID);
-    if (!oldest) {
-      set({ isLoadingOlder: false, hasMoreMessages: false });
-      return;
-    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15_000);
+    try {
+      const oldest = await getOldestSyncedLocalMessage(CONVERSATION_ID);
+      if (!oldest) {
+        // No server-confirmed row yet (brand-new device or every local row is
+        // still queued). Do not permanently disable history pagination.
+        return;
+      }
 
-    const { data, error } = await supabase
-      .from("messages")
-      .select("id, conversation_id, sender_id, content, type, status, created_at")
-      .eq("conversation_id", CONVERSATION_ID)
-      .lt("created_at", oldest.created_at)
-      .order("created_at", { ascending: false })
-      .limit(50);
+      const { data, error } = await supabase
+        .from("messages")
+        .select("id, conversation_id, sender_id, content, type, status, created_at")
+        .eq("conversation_id", CONVERSATION_ID)
+        .lt("created_at", oldest.created_at)
+        .order("created_at", { ascending: false })
+        .limit(50)
+        .abortSignal(controller.signal);
 
-    if (error) {
-      console.error("[chat] Failed to load older messages:", error.message);
+      if (error) {
+        console.error("[chat] Failed to load older messages:", error.message);
+        return;
+      }
+
+      const rows = (data ?? []) as unknown as SupabaseMessageRow[];
+      await mergeRemoteMessages(rows);
+      set({ hasMoreMessages: rows.length === 50 });
+    } catch (error) {
+      // Keep hasMoreMessages true: a timeout/tunnel is not \"no more history\".
+      console.error("[chat] Older-message fetch failed:", error);
+    } finally {
+      clearTimeout(timer);
       set({ isLoadingOlder: false });
-      return;
     }
-
-    const rows = (data ?? []) as unknown as SupabaseMessageRow[];
-    await mergeRemoteMessages(rows);
-    set({ isLoadingOlder: false, hasMoreMessages: rows.length === 50 });
   },
 
   addOrUpdateCallLog: (call) => set((state) => ({

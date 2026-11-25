@@ -1,16 +1,17 @@
 // ============================================================
-//  Just Us — Sync engine (Phases 1–2)
+//  Just Us — Sync engine
 //
 //  UI  <-  Dexie (local DB)  <-  this module  <->  Supabase  <->  Postgres
 //
 //  Two jobs, both background-only (never block a render):
 //   1. syncConversation()  — cursor-based delta pull from Postgres
 //   2. sendLocalMessage()   — save locally, queue in the outbox, drain
-//      drainOutbox()         — idempotent push with exponential backoff
+//      drainOutbox()         — idempotent push with capped backoff
 //      retryOutboxMessage()  — tap-to-retry from the bubble UI
 //
-//  Phase 3 will own the reconnect loop (backoff, visibility, socket
-//  events); this module only exposes the primitives it will call.
+//  Errors are classified: a tunnel or a sleeping laptop keeps the
+//  message queued (clock icon, automatic retry); only a permanent
+//  validation failure turns it red with a manual retry action.
 // ============================================================
 
 import { supabase } from "@/lib/supabase";
@@ -19,6 +20,7 @@ import {
   getCursor,
   getLocalMessage,
   getOutboxForMessage,
+  hasPendingUpload,
   listOutbox,
   listPendingLocalMessages,
   markMessageFailed,
@@ -34,12 +36,34 @@ import {
   type NewLocalMessage,
   type SupabaseMessageRow,
 } from "@/lib/db";
+import {
+  classifySendError,
+  computeBackoff,
+  offlineFailure,
+  type SendErrorKind,
+} from "@/lib/messageStatus";
+import {
+  noteBackendReachable,
+  noteBackendUnreachable,
+} from "@/lib/connectivity";
 
 const SYNC_BATCH = 500;      // rows per delta fetch
-const RECENT_WINDOW = 50;    // rows refreshed on every sync (catches missed receipts)
+const RECENT_WINDOW = 25;    // rows refreshed per sync (catches missed receipts)
+const REQUEST_TIMEOUT_MS = 15_000;
 const MESSAGE_COLUMNS = "id, conversation_id, sender_id, content, type, status, created_at";
 
 // ── Delta sync ──────────────────────────────────────────────
+
+interface QueryErrorShape {
+  code?: string | null;
+  status?: number | null;
+  message?: string | null;
+  name?: string | null;
+}
+
+function isTransportFailure(error: QueryErrorShape | null | undefined): boolean {
+  return classifySendError(error).kind === "timeout" || classifySendError(error).kind === "network";
+}
 
 async function selectRows(
   conversationId: string,
@@ -53,12 +77,29 @@ async function selectRows(
   if (options.gte) query = query.gte("created_at", options.gte);
   if (options.lt) query = query.lt("created_at", options.lt);
 
-  const { data, error } = await query
-    .order("created_at", { ascending: !options.newestFirst })
-    .limit(options.limit);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    const { data, error } = await query
+      .order("created_at", { ascending: !options.newestFirst })
+      .limit(options.limit)
+      .abortSignal(controller.signal);
 
-  if (error) throw new Error(`message fetch failed: ${error.message}`);
-  return (data ?? []) as unknown as SupabaseMessageRow[];
+    if (error) {
+      if (isTransportFailure(error)) noteBackendUnreachable();
+      else noteBackendReachable();
+      const wrapped = new Error(`message fetch failed: ${error.message}`) as Error & QueryErrorShape;
+      wrapped.code = error.code;
+      throw wrapped;
+    }
+    noteBackendReachable();
+    return (data ?? []) as unknown as SupabaseMessageRow[];
+  } catch (error) {
+    if (isTransportFailure(error as QueryErrorShape)) noteBackendUnreachable();
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function newestCreatedAt(rows: SupabaseMessageRow[]): string | null {
@@ -70,23 +111,27 @@ function newestCreatedAt(rows: SupabaseMessageRow[]): string | null {
   return newest;
 }
 
-let syncInFlight: Promise<void> | null = null;
+const syncInFlight = new Map<string, Promise<void>>();
 
 /**
  * Pull everything newer than meta.cursor from Postgres and merge it into Dexie.
- * Coalesced: concurrent callers share one in-flight run.
+ * Coalesced per conversation: concurrent callers share one in-flight run.
  */
 export function syncConversation(conversationId: string): Promise<void> {
-  if (!syncInFlight) {
-    syncInFlight = doSync(conversationId).finally(() => {
-      syncInFlight = null;
-    });
-  }
-  return syncInFlight;
+  const existing = syncInFlight.get(conversationId);
+  if (existing) return existing;
+  const run = doSync(conversationId).finally(() => {
+    syncInFlight.delete(conversationId);
+  });
+  syncInFlight.set(conversationId, run);
+  return run;
 }
 
 async function doSync(conversationId: string): Promise<void> {
-  if (typeof navigator !== "undefined" && !navigator.onLine) return;
+  if (typeof navigator !== "undefined" && !navigator.onLine) {
+    noteBackendUnreachable();
+    return;
+  }
 
   try {
     const cursor = await getCursor(conversationId);
@@ -101,8 +146,8 @@ async function doSync(conversationId: string): Promise<void> {
       return;
     }
 
-    // Refresh the latest window on every sync so read/delivered receipts
-    // missed while offline are picked up (UPDATEs don't change created_at).
+    // Refresh the latest window so read/delivered receipts missed while
+    // offline are picked up (UPDATEs do not change created_at).
     const recent = await selectRows(conversationId, { newestFirst: true, limit: RECENT_WINDOW });
     await mergeRemoteMessages(recent);
 
@@ -135,6 +180,9 @@ async function doSync(conversationId: string): Promise<void> {
 export interface SendResult {
   ok: boolean;
   error?: string;
+  kind?: SendErrorKind;
+  retryable?: boolean;
+  retryAfterMs?: number;
 }
 
 /**
@@ -144,7 +192,15 @@ export interface SendResult {
  */
 export async function sendPendingMessage(message: LocalMessage): Promise<SendResult> {
   if (typeof navigator !== "undefined" && !navigator.onLine) {
-    return { ok: false, error: "offline" }; // stays pending, not failed
+    noteBackendUnreachable();
+    const failure = offlineFailure();
+    return {
+      ok: false,
+      error: failure.message,
+      kind: failure.kind,
+      retryable: failure.retryable,
+      retryAfterMs: failure.retryAfterMs,
+    };
   }
 
   const row = {
@@ -156,33 +212,76 @@ export async function sendPendingMessage(message: LocalMessage): Promise<SendRes
     status: "sent",
   };
 
-  let { data, error } = await supabase
-    .from("messages")
-    .upsert(row, { onConflict: "id", ignoreDuplicates: true })
-    .select("created_at");
-
-  // Fallback for databases whose messages_type_check predates migration 010.
-  if (error && error.code === "23514" && message.type === "sticker") {
-    const fallback = await supabase
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    let { data, error } = await supabase
       .from("messages")
-      .upsert(
-        { ...row, type: "text", content: `STICKER:${message.body}` },
-        { onConflict: "id", ignoreDuplicates: true },
-      )
-      .select("created_at");
-    data = fallback.data;
-    error = fallback.error;
-  }
+      .upsert(row, { onConflict: "id", ignoreDuplicates: true })
+      .select("created_at")
+      .abortSignal(controller.signal);
 
-  if (error) {
-    console.error("[sync] send failed:", error.message);
-    await markMessageFailed(message.id);
-    return { ok: false, error: error.message };
-  }
+    // Fallback for databases whose messages_type_check predates migration 010.
+    if (error && error.code === "23514" && message.type === "sticker") {
+      const fallback = await supabase
+        .from("messages")
+        .upsert(
+          { ...row, type: "text", content: `STICKER:${message.body}` },
+          { onConflict: "id", ignoreDuplicates: true },
+        )
+        .select("created_at")
+        .abortSignal(controller.signal);
+      data = fallback.data;
+      error = fallback.error;
+    }
 
-  const inserted = (data ?? []) as { created_at?: string | null }[];
-  await markMessageSent(message.id, inserted[0]?.created_at ?? null);
-  return { ok: true };
+    if (error) {
+      const failure = classifySendError(error);
+      if (failure.kind === "duplicate") {
+        // The first attempt reached Postgres; the response was lost.
+        await markMessageSent(message.id, null);
+        noteBackendReachable();
+        return { ok: true, kind: "duplicate" };
+      }
+
+      console.error("[sync] send failed:", failure.kind, error.message);
+      if (failure.kind === "timeout" || failure.kind === "network") {
+        noteBackendUnreachable();
+      } else {
+        noteBackendReachable();
+      }
+      if (!failure.retryable) await markMessageFailed(message.id);
+      return {
+        ok: false,
+        error: error.message,
+        kind: failure.kind,
+        retryable: failure.retryable,
+        retryAfterMs: failure.retryAfterMs,
+      };
+    }
+
+    const inserted = (data ?? []) as { created_at?: string | null }[];
+    await markMessageSent(message.id, inserted[0]?.created_at ?? null);
+    noteBackendReachable();
+    return { ok: true };
+  } catch (error) {
+    const failure = classifySendError(error as QueryErrorShape);
+    if (failure.kind === "timeout" || failure.kind === "network") {
+      noteBackendUnreachable();
+    } else {
+      noteBackendReachable();
+    }
+    if (!failure.retryable) await markMessageFailed(message.id);
+    return {
+      ok: false,
+      error: failure.message,
+      kind: failure.kind,
+      retryable: failure.retryable,
+      retryAfterMs: failure.retryAfterMs,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**
@@ -191,20 +290,24 @@ export async function sendPendingMessage(message: LocalMessage): Promise<SendRes
  */
 export async function sendLocalMessage(input: NewLocalMessage): Promise<LocalMessage> {
   const local = await saveLocalMessage(input);
-  await enqueueOutbox(local.id);
+  try {
+    await enqueueOutbox(local.id);
+  } catch (error) {
+    // The bubble is already durable; don't pretend the send vanished. Mark it
+    // failed so the normal retry action is available once storage recovers.
+    console.error("[sync] could not add message to outbox:", error);
+    await markMessageFailed(local.id).catch(() => {});
+    return local;
+  }
   void drainOutbox(local.conversation_id, local.sender_id);
   return local;
 }
 
-// ── Outbox drain (exponential backoff + jitter) ─────────────
+// ── Outbox drain (capped exponential backoff + jitter) ──────
 
-const BASE_BACKOFF_MS = 1_000;
-const MAX_BACKOFF_MS = 30_000;
-
-function backoffDelay(attempts: number): number {
-  const base = Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS * 2 ** Math.max(0, attempts - 1));
-  return Math.round(base * (0.8 + Math.random() * 0.4)); // ±20% jitter
-}
+const MAX_BACKOFF_MS = 60_000;
+const MAX_AUTH_BACKOFF_MS = 5 * 60_000;
+const MAX_UNKNOWN_ATTEMPTS = 8;
 
 let drainInFlight = false;
 let drainAgain = false;
@@ -253,6 +356,7 @@ export async function drainOutbox(conversationId: string, senderId: string): Pro
 /**
  * Safety net: pending/failed rows without an outbox entry (written before the
  * outbox existed, or a crash between the two writes) get queued again.
+ * Messages with a pending media upload are owned by the upload queue instead.
  */
 async function reconcileOutbox(conversationId: string, senderId: string): Promise<void> {
   const waiting = await listPendingLocalMessages(conversationId, senderId);
@@ -261,7 +365,9 @@ async function reconcileOutbox(conversationId: string, senderId: string): Promis
   const entries = await listOutbox();
   const covered = new Set(entries.map((entry) => entry.message_id));
   for (const message of waiting) {
-    if (!covered.has(message.id)) await enqueueOutbox(message.id);
+    if (covered.has(message.id)) continue;
+    if (await hasPendingUpload(message.id)) continue;
+    await enqueueOutbox(message.id);
   }
 }
 
@@ -272,6 +378,11 @@ async function pushDueEntries(): Promise<number> {
 
   for (const entry of entries) {
     if (entry.id === undefined) continue;
+
+    // Permanent failures wait for a deliberate tap-to-retry.
+    if (entry.last_error_kind === "validation" || entry.last_error_kind === "unknown-permanent") {
+      continue;
+    }
 
     const dueIn = entry.next_attempt_at - Date.now();
     if (dueIn > 0) {
@@ -284,25 +395,57 @@ async function pushDueEntries(): Promise<number> {
       await removeOutbox(entry.id); // orphaned entry
       continue;
     }
+    if (message.status === "uploading") {
+      // The upload queue will enqueue this row once its URL exists.
+      await removeOutbox(entry.id);
+      continue;
+    }
     if (message.status !== "pending" && message.status !== "failed") {
       await removeOutbox(entry.id); // already confirmed (e.g. realtime echo arrived first)
       continue;
     }
 
+    const attempts = entry.attempts + 1;
     const result = await sendPendingMessage(message);
     if (result.ok) {
       await removeOutbox(entry.id);
       continue;
     }
 
-    const attempts = entry.attempts + 1;
-    const delay = backoffDelay(attempts);
+    // A failed status from an older attempt is allowed to go back to the clock
+    // while an automatic retry is still scheduled.
+    if (message.status === "failed" && result.retryable) {
+      await markMessagePending(message.id);
+    }
+
+    const unknownExhausted =
+      result.kind === "unknown" && result.retryable && attempts >= MAX_UNKNOWN_ATTEMPTS;
+
+    if (!result.retryable || unknownExhausted) {
+      await markMessageFailed(message.id);
+      await updateOutbox(entry.id, {
+        attempts,
+        next_attempt_at: Number.MAX_SAFE_INTEGER,
+        last_error: result.error ?? "unknown",
+        last_error_kind: unknownExhausted ? "unknown-permanent" : (result.kind ?? "validation"),
+      });
+      continue;
+    }
+
+    const delay = computeBackoff(attempts, {
+      baseMs: 2_000,
+      maxMs: result.kind === "auth" ? MAX_AUTH_BACKOFF_MS : MAX_BACKOFF_MS,
+      jitter: 0.25,
+    });
+    const retryAfter = result.retryAfterMs ?? 0;
+    const wait = Math.max(delay, retryAfter);
     await updateOutbox(entry.id, {
       attempts,
-      next_attempt_at: Date.now() + delay,
+      next_attempt_at: Date.now() + wait,
       last_error: result.error ?? "unknown",
+      last_error_kind: result.kind ?? "unknown",
     });
-    nextDue = Math.min(nextDue, delay);
+    nextDue = Math.min(nextDue, wait);
 
     if (typeof navigator !== "undefined" && !navigator.onLine) break; // no point hammering
   }
@@ -321,7 +464,12 @@ export async function retryOutboxMessage(
 
   const entry = await getOutboxForMessage(messageId);
   if (entry?.id !== undefined) {
-    await updateOutbox(entry.id, { attempts: 0, next_attempt_at: Date.now(), last_error: null });
+    await updateOutbox(entry.id, {
+      attempts: 0,
+      next_attempt_at: Date.now(),
+      last_error: null,
+      last_error_kind: null,
+    });
   }
   if (retryTimer) {
     clearTimeout(retryTimer);

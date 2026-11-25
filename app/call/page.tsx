@@ -164,14 +164,55 @@ function CallScreen() {
     };
   }, []);
 
-  // Closing the whole tab must still hang up on the partner (best effort).
+  // Closing/backgrounding the tab must not instantly kill a live call: mobile
+  // browsers fire pagehide for an app switch. Give 90 s of grace; returning to
+  // the page cancels the hangup and asks the engine to recover a stale link.
   useEffect(() => {
-    const onPageHide = () => {
-      const snap = callEngine.getSnapshot();
-      if (snap.callActive && snap.state !== "incoming") callEngine.hangUp();
+    let hangupTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const clearHangup = () => {
+      if (hangupTimer) clearTimeout(hangupTimer);
+      hangupTimer = null;
     };
+
+    const onPageHide = (event: PageTransitionEvent) => {
+      const snap = callEngine.getSnapshot();
+      if (!snap.callActive || snap.state === "incoming") return;
+      clearHangup();
+
+      // Not entering bfcache: the page is being unloaded (tab close/reload).
+      // A timer will not survive, so send the best-effort hangup now. A page
+      // that does survive an app switch (bfcache) gets the 90-second grace.
+      if (!event.persisted) {
+        callEngine.hangUp();
+        return;
+      }
+
+      hangupTimer = setTimeout(() => {
+        hangupTimer = null;
+        const latest = callEngine.getSnapshot();
+        if (latest.callActive && latest.state !== "incoming") callEngine.hangUp();
+      }, 90_000);
+    };
+
+    const onPageShow = () => {
+      clearHangup();
+      callEngine.notePageVisible();
+    };
+
+    const onVisibility = () => {
+      if (!document.hidden) onPageShow();
+    };
+
     window.addEventListener("pagehide", onPageHide);
-    return () => window.removeEventListener("pagehide", onPageHide);
+    window.addEventListener("pageshow", onPageShow);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      clearHangup();
+      window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("pageshow", onPageShow);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, []);
 
   // ── Draggable local preview (percent-anchored, no fixed pixels) ──

@@ -6,6 +6,8 @@ import { usePathname, useRouter } from "next/navigation";
 import { Heart, MessageSquare } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 
+const CONVERSATION_ID = "c0000000-0000-0000-0000-000000000003";
+
 // The nudge button needs framer-motion (drag), so it's loaded lazily and only
 // on routes that actually render the overlay. Keeping the import here would
 // pull framer-motion into the First Load JS of /login, /signin and onboarding.
@@ -95,13 +97,16 @@ export default function GlobalOverlay() {
     // Optimistic UI for sender
     if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate(50);
     
-    // Save to DB
-    await supabase.from("messages").insert({
-       id: crypto.randomUUID(),
-       sender_id: myId,
-       content: "NUDGE_PING_💖",
-       type: "text",
-       status: "sent"
+    // Save through the same local-first outbox as the chat composer. The old
+    // direct insert omitted conversation_id and bypassed offline queueing.
+    // Dynamic import keeps Dexie out of public-page bundles.
+    const { sendLocalMessage } = await import("@/lib/sync");
+    await sendLocalMessage({
+      id: crypto.randomUUID(),
+      conversation_id: CONVERSATION_ID,
+      sender_id: myId,
+      body: "NUDGE_PING_💖",
+      type: "text",
     });
   };
 

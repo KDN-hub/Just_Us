@@ -59,8 +59,11 @@ let activePartnerId: string | null = null;
 let status: RealtimeStatus = "offline";
 let reconnectAttempts = 0;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+let connectWatchdog: ReturnType<typeof setTimeout> | null = null;
 let restarting = false;
 let globalListenersAttached = false;
+
+const CONNECT_WATCHDOG_MS = 25_000;
 
 export function getRealtimeStatus(): RealtimeStatus {
   return status;
@@ -118,6 +121,13 @@ function clearReconnectTimer(): void {
   }
 }
 
+function clearConnectWatchdog(): void {
+  if (connectWatchdog) {
+    clearTimeout(connectWatchdog);
+    connectWatchdog = null;
+  }
+}
+
 function scheduleReconnect(): void {
   if (!activeConversationId || reconnectTimer) return;
   if (typeof navigator !== "undefined" && !navigator.onLine) return; // wait for the online event
@@ -131,6 +141,7 @@ function scheduleReconnect(): void {
 async function restartChannel(): Promise<void> {
   if (restarting || !activeConversationId) return;
   restarting = true;
+  clearConnectWatchdog();
   try {
     const old = channel;
     channel = null; // stale-channel guard: callbacks from `old` are ignored
@@ -189,9 +200,19 @@ function createChannel(conversationId: string, partnerId: string | null): void {
     });
 
   channel = ch;
+  clearConnectWatchdog();
+  connectWatchdog = setTimeout(() => {
+    connectWatchdog = null;
+    if (channel !== ch || status === "connected") return;
+    // The socket said "joining" and then went quiet (common after a mobile
+    // handover). Tear it down with normal backoff instead of staying stuck.
+    setStatus("reconnecting");
+    scheduleReconnect();
+  }, CONNECT_WATCHDOG_MS);
   ch.subscribe((subscribeStatus) => {
     if (channel !== ch) return; // an old incarnation — ignore
     if (subscribeStatus === "SUBSCRIBED") {
+      clearConnectWatchdog();
       reconnectAttempts = 0;
       clearReconnectTimer();
       setStatus("connected");
@@ -200,6 +221,7 @@ function createChannel(conversationId: string, partnerId: string | null): void {
       subscribeStatus === "TIMED_OUT" ||
       subscribeStatus === "CLOSED"
     ) {
+      clearConnectWatchdog();
       setStatus("reconnecting");
       scheduleReconnect();
     }
@@ -210,6 +232,7 @@ function createChannel(conversationId: string, partnerId: string | null): void {
 
 function onWindowOnline(): void {
   if (!activeConversationId) return;
+  if (typeof navigator !== "undefined" && !navigator.onLine) return;
   if (status === "connected" || status === "connecting") return; // join already in progress
   reconnectAttempts = 0;
   clearReconnectTimer();
@@ -219,6 +242,7 @@ function onWindowOnline(): void {
 function onWindowOffline(): void {
   if (!activeConversationId) return;
   clearReconnectTimer();
+  clearConnectWatchdog();
   setStatus("offline");
 }
 
@@ -232,6 +256,7 @@ function attachGlobalListeners(): void {
   globalListenersAttached = true;
   window.addEventListener("online", onWindowOnline);
   window.addEventListener("offline", onWindowOffline);
+  window.addEventListener("pageshow", onWindowOnline);
   document.addEventListener("visibilitychange", onVisibility);
 }
 
@@ -240,6 +265,7 @@ function detachGlobalListeners(): void {
   globalListenersAttached = false;
   window.removeEventListener("online", onWindowOnline);
   window.removeEventListener("offline", onWindowOffline);
+  window.removeEventListener("pageshow", onWindowOnline);
   document.removeEventListener("visibilitychange", onVisibility);
 }
 
@@ -268,6 +294,7 @@ export function stopRealtime(): void {
   activePartnerId = null;
   reconnectAttempts = 0;
   clearReconnectTimer();
+  clearConnectWatchdog();
   detachGlobalListeners();
   const old = channel;
   channel = null;

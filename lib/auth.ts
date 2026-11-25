@@ -6,7 +6,7 @@ import { supabase } from "@/lib/supabase";
  * ──────────
  *  • Real identity = a Supabase Auth session (email + password, entered once per device).
  *    The server (RLS) trusts only this.
- *  • The 4-digit PIN is a LOCAL app lock. Its bcrypt hash lives only in this device's
+ *  • The 4-digit PIN is a LOCAL app lock. Its hash lives only in this device's
  *    localStorage and is never sent anywhere. 5 wrong tries sign the device out.
  *  • "Unlocked" lives in sessionStorage, so the PIN is asked again each time the app
  *    (tab / installed PWA) is opened.
@@ -19,6 +19,10 @@ const PIN_HASH_KEY  = "pin_lock_hash";
 const PIN_FAILS_KEY = "pin_lock_fails";
 const UNLOCKED_KEY  = "app_unlocked";
 const NOTICE_KEY    = "signin_notice";
+// Which Supabase Auth account the cached profile belongs to. Without this a
+// second account signing in on the same device could read the first user's
+// cached app user id.
+const AUTH_USER_KEY = "auth_user_id";
 // Cached so the login screen can show "Día N" on the first frame; wiped on sign-out.
 const TOGETHER_SINCE_KEY = "together_since";
 
@@ -100,10 +104,11 @@ export function takeSignInNotice(): string | null {
 
 // ─── Profile (maps the Auth account → the app's users row) ───────────────────
 
-function cacheProfile(p: AppProfile) {
+function cacheProfile(p: AppProfile, authUserId: string) {
   localStorage.setItem("user_id", p.id);
   localStorage.setItem("user_name", p.nickname ?? p.name);
   localStorage.setItem("avatar_color", p.avatar_color ?? "#7A2C3B");
+  localStorage.setItem(AUTH_USER_KEY, authUserId);
 }
 
 /**
@@ -120,13 +125,26 @@ export async function loadProfile(
     : (await supabase.auth.getSession()).data.session;
   if (!session) return null;
 
-  if (opts.useCache && localStorage.getItem("user_id")) {
+  if (
+    opts.useCache &&
+    localStorage.getItem("user_id") &&
+    localStorage.getItem(AUTH_USER_KEY) === session.user.id
+  ) {
     return {
       id: localStorage.getItem("user_id")!,
       name: localStorage.getItem("user_name") ?? "",
       nickname: localStorage.getItem("user_name"),
       avatar_color: localStorage.getItem("avatar_color"),
     };
+  }
+
+  if (opts.useCache && localStorage.getItem("user_id")) {
+    // The cached profile belongs to another (or unverified) Auth account.
+    // Never render it; fall through to the server.
+    localStorage.removeItem("user_id");
+    localStorage.removeItem("user_name");
+    localStorage.removeItem("avatar_color");
+    localStorage.removeItem(AUTH_USER_KEY);
   }
 
   const { data, error } = await supabase
@@ -138,7 +156,7 @@ export async function loadProfile(
   if (error) console.error("[auth] could not load profile:", error.message);
   if (!data) return null;
 
-  cacheProfile(data as AppProfile);
+  cacheProfile(data as AppProfile, session.user.id);
   return data as AppProfile;
 }
 
@@ -168,15 +186,53 @@ export function dayCountSince(iso: string | null): number | null {
 
 // ─── Sign out ─────────────────────────────────────────────────────────────────
 
+/** Removes every per-account key this device cached. Safe to call more than once. */
+export function wipePrivateLocalStorage(): void {
+  [
+    PIN_HASH_KEY, PIN_FAILS_KEY,
+    "biometric_enabled", "biometric_credential_id",
+    "user_id", "user_name", "avatar_color", AUTH_USER_KEY, "setup_complete", "my_id",
+    "partner_id", "partner_name", "partner_color",
+    "my_avatar", "partner_avatar", "fav_media", "chat_wallpaper",
+    "just_us_custom_sticker_packs", "just_us_recent_stickers", "just_us_fav_stickers",
+    TOGETHER_SINCE_KEY,
+  ].forEach((k) => localStorage.removeItem(k));
+
+  // `deleted_for_me_<userId>` is per-account; remove every variant.
+  for (let i = localStorage.length - 1; i >= 0; i -= 1) {
+    const key = localStorage.key(i);
+    if (key?.startsWith("deleted_for_me_")) localStorage.removeItem(key);
+  }
+}
+
 /** Signs THIS device out (the partner's device is unaffected) and wipes local state. */
 export async function signOutAndWipe(): Promise<void> {
   lockApp();
   await supabase.auth.signOut({ scope: "local" });
-  [
-    PIN_HASH_KEY, PIN_FAILS_KEY,
-    "biometric_enabled", "biometric_credential_id",
-    "user_id", "user_name", "avatar_color", "setup_complete",
-    "partner_id", "partner_name", "partner_color",
-    TOGETHER_SINCE_KEY,
-  ].forEach((k) => localStorage.removeItem(k));
+
+  // Wipe the private cache too: Dexie (messages/outbox/uploads), signed media
+  // metadata in CacheStorage, and per-user UI state. A later account on this
+  // device must never inherit the previous person's conversation.
+  //
+  // These are dynamically imported so `lib/auth` (used by /login, /signin and
+  // onboarding) does not pull Dexie into the public pages' first load.
+  try {
+    const { clearLocalData } = await import("@/lib/db");
+    await clearLocalData();
+  } catch (error) {
+    console.warn("[auth] could not clear local database:", error);
+  }
+  try {
+    const { clearPrivateCaches } = await import("@/lib/pwa");
+    await clearPrivateCaches();
+  } catch (error) {
+    console.warn("[auth] could not clear runtime caches:", error);
+  }
+  try {
+    const { clearAllUploads } = await import("@/lib/uploadProgress");
+    clearAllUploads();
+  } catch (error) {
+    console.warn("[auth] could not clear upload progress:", error);
+  }
+  wipePrivateLocalStorage();
 }

@@ -18,7 +18,15 @@
   --ink: #1C1C1E;
 }
 
-html,
+html {
+  height: 100%;
+  min-height: 100dvh;
+  /* Paint the darkest stop on <html> itself so there's never a white/bare
+     pixel peeking out behind the body — especially on devices where the visual
+     viewport extends behind the home indicator, nav bar, or rounded corners. */
+  background-color: #050505;
+}
+
 body {
   height: 100%;
   min-height: 100dvh;
@@ -27,7 +35,7 @@ body {
      bottom-anchored chrome (e.g. the nav bar) out of view. */
   overflow: hidden;
   overscroll-behavior: none;
-  background-color: var(--bg);
+  background-color: #050505;
   color: var(--cream);
   -webkit-font-smoothing: antialiased;
   /* Avoid dark fringe artifacts against rounded screen edges */
@@ -41,6 +49,16 @@ body {
 .shell-h {
   height: 100vh;
   height: 100dvh;
+}
+
+/* In standalone PWA mode there is no browser URL bar, so height: 100% fills
+   the entire screen edge-to-edge (including safe-area insets) without leaving
+   a gap at the bottom on notched/gesture-nav devices. */
+@media (display-mode: standalone) {
+  .shell-h {
+    height: 100%;
+    min-height: 100dvh;
+  }
 }
 
 /* Reserve the vertical-scrollbar gutter permanently. With overflow-y:auto,
@@ -71,16 +89,23 @@ body {
    this single layer shows through — one identical gradient on all devices. */
 .gradient-backdrop {
   position: fixed;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  left: 0;
+  /* Pull the layer out past the safe-area insets so the gradient paints
+     behind the home indicator, status bar, rounded corners, and any other
+     device chrome that viewport-fit: cover exposes.  On devices without
+     safe-area insets the env() values resolve to 0px and nothing changes. */
+  top: calc(-1 * env(safe-area-inset-top, 0px));
+  right: calc(-1 * env(safe-area-inset-right, 0px));
+  bottom: calc(-1 * env(safe-area-inset-bottom, 0px));
+  left: calc(-1 * env(safe-area-inset-left, 0px));
+  min-height: 100vh;
+  min-height: 100lvh;
   z-index: -1; /* sits behind every screen but above the <body>/canvas paint */
   pointer-events: none;
   /* Gradient-free engines fall back to the gradient's darkest stop */
   background-color: #050505;
   background-image: var(--gradient);
   background-repeat: no-repeat;
+  background-size: cover;
 }
 
 /* Phase 5: interactive elements react instantly on touch — no 300ms

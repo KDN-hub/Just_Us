@@ -205,6 +205,7 @@ const MessageRow = memo(function MessageRow({
             timestamp={data.created_at}
             status={data.sender_id === myId ? data.status : undefined}
             queued={data.queued}
+            retrying={data.retrying}
             failed={data.failed}
             onRetry={onRetry ? () => onRetry(msgId) : undefined}
             type={data.type}
@@ -298,6 +299,11 @@ const MessageList = memo(forwardRef<MessageListHandle, MessageListProps>(functio
         rawContent = parts[0];
         caption = parts.slice(1).join("|CAPTION:");
       }
+
+      // A pending upload is rendered by its own bubble (blob preview); grouping
+      // it into a deck would bypass the local object-URL resolution.
+      if (rawContent.includes("UPLOAD:")) return null;
+      if (d.pending || d.failed || d.queued) return null;
 
       if (d.type === "image") {
         return { isMedia: true, url: rawContent, type: "image" as const, caption };

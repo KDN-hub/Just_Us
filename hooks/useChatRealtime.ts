@@ -4,6 +4,7 @@ import { supabase } from "@/lib/supabase";
 import { useChatStore, CallLogEntry } from "./useChatStore";
 import { listUnreadFromPartner, mergeRemoteMessages } from "@/lib/db";
 import { drainOutbox, syncConversation } from "@/lib/sync";
+import { drainUploads } from "@/lib/mediaQueue";
 import {
   getRealtimeStatus,
   startRealtime,
@@ -220,6 +221,7 @@ export function useChatRealtime() {
           // Socket is back — flush anything the outbox queued and catch up on
           // whatever happened while the channel was down.
           void drainOutbox(CONVERSATION_ID, myId);
+          void drainUploads();
           maybeResync();
         } else if ((next === "connecting" || next === "reconnecting") && hasConnectedRef.current) {
           setReconnecting(true);
@@ -241,6 +243,7 @@ export function useChatRealtime() {
       if (!document.hidden) {
         maybeResync();
         void drainOutbox(CONVERSATION_ID, myId);
+        void drainUploads();
         flushReceipts();
       } else {
         flushReceipts();

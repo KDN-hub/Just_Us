@@ -33,6 +33,11 @@
 
 import { supabase } from "@/lib/supabase";
 import { canTransition, type CallState } from "@/lib/callStates";
+import {
+  intervalPacketLoss,
+  judgeCallQuality,
+  type PacketSample,
+} from "@/lib/callQuality";
 import { generateUUID } from "@/hooks/useChatStore";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -207,6 +212,7 @@ class CallEngine {
 
   // ── Stats machinery ──
   private statsStreak: { kind: CallQuality; count: number } | null = null;
+  private statsPrev = new Map<string, PacketSample>();
   private bitrateLadder: "full" | "low" = "full";
 
   // ── UI element attachers — media never flows through React state ──
@@ -375,6 +381,7 @@ class CallEngine {
     this.gotRemoteHangup = false;
     this.journal = [];
     this.statsStreak = null;
+    this.statsPrev.clear();
     this.bitrateLadder = "full";
     this.pendingCandidates = [];
     this.outgoingCandidates = [];
@@ -888,7 +895,11 @@ class CallEngine {
 
   /** Public: called when the page becomes visible again after suspension. */
   notePageVisible(): void {
-    if (this.pc && this.pc.connectionState === "disconnected") {
+    if (!this.pc) return;
+    if (this.pc.connectionState === "connected") return;
+    if (this.pc.connectionState === "disconnected" || this.pc.connectionState === "failed") {
+      // The grace timers may have been frozen while the tab was suspended.
+      this.startReconnecting();
       void this.attemptIceRestart();
     }
   }
@@ -919,21 +930,28 @@ class CallEngine {
         if (s.type === "inbound-rtp" && typeof stat.kind === "string") {
           const packetsLost = Number(stat.packetsLost ?? 0);
           const packetsReceived = Number(stat.packetsReceived ?? 0);
-          const total = packetsLost + packetsReceived;
-          if (total > 0) {
-            const pct = (packetsLost / total) * 100;
-            lossPct = lossPct === null ? pct : Math.max(lossPct, pct);
+          const current: PacketSample = { packetsLost, packetsReceived };
+          const interval = intervalPacketLoss(this.statsPrev.get(s.id), current);
+          this.statsPrev.set(s.id, current);
+
+          if (interval !== null) {
+            lossPct = lossPct === null ? interval : Math.max(lossPct, interval);
+          } else {
+            const total = packetsLost + packetsReceived;
+            if (total > 0) {
+              const pct = (packetsLost / total) * 100;
+              lossPct = lossPct === null ? pct : Math.max(lossPct, pct);
+            }
           }
           if (typeof stat.jitter === "number") jitter = Math.max(jitter, stat.jitter as number);
         }
       });
 
-      const verdict: CallQuality =
-        lossPct !== null && (lossPct > 10 || (rtt ?? 0) > 1.2 || jitter > 0.4)
-          ? "poor"
-          : lossPct !== null && (lossPct > 4 || (rtt ?? 0) > 0.6)
-          ? "fair"
-          : "good";
+      const verdict = judgeCallQuality({
+        lossPct,
+        rttSeconds: rtt ?? 0,
+        jitterSeconds: jitter,
+      });
 
       if (this.quality !== verdict) { this.quality = verdict; this.emit(); }
 
@@ -942,10 +960,12 @@ class CallEngine {
       this.statsStreak = { kind: verdict, count: streak };
       if (verdict === "poor" && streak >= 3 && this.bitrateLadder === "full") {
         await this.applyVideoBitrate(VIDEO_BITRATE_LOW);
+        await this.applyVideoFrameRate(15);
         this.bitrateLadder = "low";
-        this.jot("bitrate → 300k (sustained poor link)");
+        this.jot("bitrate → 300k / 15fps (sustained poor link)");
       } else if (verdict === "good" && streak >= 6 && this.bitrateLadder === "low") {
         await this.applyVideoBitrate(VIDEO_BITRATE_FULL);
+        await this.applyVideoFrameRate(30);
         this.bitrateLadder = "full";
         this.jot("bitrate → 800k (link healthy)");
       }
@@ -965,6 +985,17 @@ class CallEngine {
       } catch {
         // Some browsers reject parameter writes; quality simply stays put.
       }
+    }
+  }
+
+  /** Drop capture framerate too — on a 2G/3G link every frame costs bytes. */
+  private async applyVideoFrameRate(max: number): Promise<void> {
+    const track = this.localStream?.getVideoTracks()[0];
+    if (!track) return;
+    try {
+      await track.applyConstraints({ frameRate: { max } });
+    } catch {
+      // Constraint is best-effort; the bitrate cap still protects the link.
     }
   }
 
@@ -1384,5 +1415,7 @@ if (typeof document !== "undefined") {
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "visible") callEngine.notePageVisible();
     });
+    // iOS suspends a backgrounded PWA without a visibility event every time.
+    window.addEventListener("pageshow", () => callEngine.notePageVisible());
   }
 }
