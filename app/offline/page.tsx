@@ -10,7 +10,7 @@ export const metadata = {
 // safe in IndexedDB — this page just needs to say so, gently.
 export default function OfflinePage() {
   return (
-    <main className="flex min-h-[100dvh] flex-col items-center justify-center bg-[var(--bg)] px-8 text-center text-white">
+    <main className="shell-minh flex flex-col items-center justify-center bg-[var(--bg)] px-8 text-center text-white">
       <div className="flex h-16 w-16 items-center justify-center rounded-full border border-[var(--wine)]/30 bg-[var(--wine)]/20 text-[var(--gold)] shadow-xl">
         <svg
           viewBox="0 0 24 24"

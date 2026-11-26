@@ -50,6 +50,7 @@ export const viewport: Viewport = {
 
 import GlobalOverlay from "@/components/GlobalOverlay";
 import DeployReload from "@/components/DeployReload";
+import { IOS_VIEWPORT_FIX_SCRIPT } from "@/lib/viewportFix";
 
 export default function RootLayout({
   children,
@@ -57,8 +58,13 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" className={`${stackSansText.variable} ${stackSansNotch.variable}`}>
+    <html
+      lang="en"
+      className={`${stackSansText.variable} ${stackSansNotch.variable}`}
+      suppressHydrationWarning
+    >
       <body className="flex h-full min-h-dvh flex-col font-sans antialiased overflow-x-hidden">
+        <script dangerouslySetInnerHTML={{ __html: IOS_VIEWPORT_FIX_SCRIPT }} />
         {/* Single page-wide gradient under every screen — see .gradient-backdrop
             in globals.css. Screens render transparent so this is what shows. */}
         <div aria-hidden className="gradient-backdrop" />

@@ -61,6 +61,47 @@ body {
   }
 }
 
+/* iOS standalone WebClips with black-translucent + viewport-fit=cover can
+   report 100vh / 100dvh / html 100% minus the top status-bar inset, leaving
+   a blank band at the bottom. When viewportFix.ts detects that shortfall it
+   sets --app-height to the true screen height and marks <html> with
+   .ios-standalone-gap so the shell, backdrop, and fixed overlays reach the
+   bottom edge without triggering document scroll or viewport clipping. */
+html.ios-standalone-gap {
+  height: var(--app-height);
+  min-height: var(--app-height);
+  overflow: visible;
+}
+
+html.ios-standalone-gap body {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--app-height);
+  min-height: var(--app-height);
+  overflow: visible;
+  transform: translate3d(0, 0, 0);
+}
+
+html.ios-standalone-gap .shell-h {
+  height: var(--app-height);
+  min-height: var(--app-height);
+}
+
+html.ios-standalone-gap .shell-minh {
+  min-height: var(--app-height);
+}
+
+html.ios-standalone-gap .gradient-backdrop {
+  top: 0;
+  right: 0;
+  bottom: auto;
+  left: 0;
+  height: var(--app-height);
+  min-height: var(--app-height);
+}
+
 /* Reserve the vertical-scrollbar gutter permanently. With overflow-y:auto,
    the scrollbar only exists while content overflows — on Windows/Chrome
    classic scrollbars that's ~15px, so its appearance/disappearance reflowed
