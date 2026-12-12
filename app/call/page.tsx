@@ -81,10 +81,11 @@ function QualityPill({ quality }: { quality: CallEngineSnapshot["quality"] }) {
 // ─── Small building blocks ────────────────────────────────────────────────────
 
 function RoundButton({
-  onClick, label, pressed, className = "", children, disabled,
+  onClick, label, desktopLabel, pressed, className = "", children, disabled,
 }: {
   onClick: () => void;
   label: string;
+  desktopLabel?: string;
   pressed?: boolean;
   className?: string;
   children: React.ReactNode;
@@ -98,9 +99,10 @@ function RoundButton({
       aria-pressed={pressed}
       disabled={disabled}
       title={label}
-      className={`flex h-14 w-14 items-center justify-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--gold)] active:scale-95 disabled:pointer-events-none disabled:opacity-40 ${className}`}
+      className={`flex h-14 w-14 items-center justify-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--gold)] active:scale-95 disabled:pointer-events-none disabled:opacity-40 md:h-16 md:w-auto md:min-w-[5.5rem] md:flex-col md:gap-1 md:rounded-2xl md:px-3 md:hover:brightness-125 ${className}`}
     >
       {children}
+      <span aria-hidden="true" className="hidden whitespace-nowrap text-xs font-medium md:block">{desktopLabel ?? label}</span>
     </button>
   );
 }
@@ -218,20 +220,16 @@ function CallScreen() {
   // ── Draggable local preview (percent-anchored, no fixed pixels) ──
   const stageRef   = useRef<HTMLDivElement>(null);
   const pipRef     = useRef<HTMLDivElement>(null);
-  const pipPos     = useRef<{ left: number; top: number } | null>(null); // committed %
   const dragOrigin = useRef<{ px: number; py: number; left: number; top: number } | null>(null);
   const [pipDragging, setPipDragging] = useState(false);
-
-  const defaultPipStyle: React.CSSProperties = { left: "auto", right: 16, top: "auto", bottom: 116 };
-  const placedPipStyle = (p: { left: number; top: number }): React.CSSProperties => ({
-    left: `${p.left}%`, top: `${p.top}%`, right: "auto", bottom: "auto",
-  });
+  const pipPointerId = useRef<number | null>(null);
 
   const onPipDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const stage = stageRef.current, pip = pipRef.current;
-    if (!stage || !pip) return;
+    if (!stage || !pip || e.button !== 0 || pipPointerId.current !== null) return;
+    pipPointerId.current = e.pointerId;
     const rect = pip.getBoundingClientRect();
-    const base = pipPos.current ?? {
+    const base = {
       left: ((rect.left + rect.width / 2) - stage.getBoundingClientRect().left) / stage.clientWidth * 100,
       top:  ((rect.top + rect.height / 2) - stage.getBoundingClientRect().top) / stage.clientHeight * 100,
     };
@@ -241,10 +239,12 @@ function CallScreen() {
   };
   const onPipMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const stage = stageRef.current, pip = pipRef.current, o = dragOrigin.current;
-    if (!stage || !pip || !o) return;
+    if (!stage || !pip || !o || e.pointerId !== pipPointerId.current) return;
     const dx = e.clientX - o.px, dy = e.clientY - o.py;
-    const nextLeft = Math.min(88, Math.max(12, o.left + (dx / stage.clientWidth) * 100));
-    const nextTop  = Math.min(86, Math.max(6,  o.top  + (dy / stage.clientHeight) * 100));
+    const xMargin = Math.min(50, (pip.offsetWidth / 2 + 8) / stage.clientWidth * 100);
+    const yMargin = Math.min(50, (pip.offsetHeight / 2 + 8) / stage.clientHeight * 100);
+    const nextLeft = Math.min(100 - xMargin, Math.max(xMargin, o.left + dx / stage.clientWidth * 100));
+    const nextTop = Math.min(100 - yMargin, Math.max(yMargin, o.top + dy / stage.clientHeight * 100));
     pip.style.left = `${nextLeft}%`;
     pip.style.top = `${nextTop}%`;
     pip.style.right = "auto";
@@ -252,18 +252,10 @@ function CallScreen() {
     pip.style.transform = "translate(-50%, -50%)";
   };
   const onPipUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    const pip = pipRef.current, o = dragOrigin.current;
+    if (!dragOrigin.current || e.pointerId !== pipPointerId.current) return;
     dragOrigin.current = null;
+    pipPointerId.current = null;
     setPipDragging(false);
-    if (!pip || !o) return;
-    const rect = pip.getBoundingClientRect();
-    const stage = stageRef.current;
-    if (!stage) return;
-    pipPos.current = {
-      left: ((rect.left + rect.width / 2) - stage.getBoundingClientRect().left) / stage.clientWidth * 100,
-      top:  ((rect.top + rect.height / 2) - stage.getBoundingClientRect().top) / stage.clientHeight * 100,
-    };
-    pip.style.transform = "translate(-50%, -50%)";
   };
 
   // ── Audio output routing — only where the browser actually supports it ──
@@ -357,21 +349,20 @@ function CallScreen() {
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: 24 }}
       transition={{ type: "spring", stiffness: 300, damping: 30 }}
-      className="shell-h relative mx-auto flex w-full max-w-md flex-col overflow-hidden font-sans"
-      style={{ backgroundColor: "#0F0D0B" }}
+      className="shell-h relative mx-auto flex w-full max-w-md shrink-0 flex-col overflow-hidden bg-[#0F0D0B] font-sans md:max-w-[96rem] md:gap-4 md:bg-transparent md:p-5 lg:p-6"
     >
       {/* Remote audio lives in every phase where media may flow */}
       {!showVideo && <audio ref={callEngine.attachRemoteAudio} autoPlay style={{ display: "none" }} />}
 
       {/* ── Stage ─────────────────────────────────────────────────────── */}
-      <div ref={stageRef} className="relative flex-1 overflow-hidden">
+      <div ref={stageRef} className="relative min-h-0 flex-1 overflow-hidden md:rounded-[28px] md:border md:border-white/10 md:bg-[radial-gradient(ellipse_at_center,#350e18_0%,#181114_52%,#0f0d0b_90%)] md:shadow-2xl">
         {/* Remote video fills the stage in video calls */}
         {showVideo && (
           <video
             ref={callEngine.attachRemoteVideo}
             autoPlay
             playsInline
-            className={`absolute inset-0 h-full w-full bg-black object-cover transition-opacity duration-700 ${
+            className={`absolute inset-0 h-full w-full bg-black object-cover transition-opacity duration-700 md:object-contain ${
               showRemoteMedia ? "opacity-100" : "opacity-0"
             }`}
           />
@@ -385,19 +376,21 @@ function CallScreen() {
         {/* ── Inner overlay column ─────────────────────────────────── */}
         <div className="relative z-10 flex h-full flex-col">
           {/* Top row: back/minimize, identity, quality */}
-          <div className="flex items-start justify-between gap-2 px-3 pt-[max(env(safe-area-inset-top,0px),0.75rem)]">
+          <div className="flex items-start justify-between gap-2 px-3 pt-[max(env(safe-area-inset-top,0px),0.75rem)] md:grid md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_minmax(0,1fr)] md:items-start md:px-5 md:pt-5">
             <button
               type="button"
               onClick={() => (isActivePhase ? router.push("/chat") : endOrCancel())}
               aria-label={isActivePhase ? "Minimize call and return to chat" : "Back — call is cancelled"}
-              className="mt-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-black/30 text-[var(--cream)] backdrop-blur-sm active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--gold)]"
+              disabled={isTerminal}
+              className="mt-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-black/30 text-cream backdrop-blur-sm active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold md:mt-0 md:h-10 md:w-fit md:gap-1.5 md:px-3 md:hover:bg-black/60"
             >
               <ChevronLeft className="h-5 w-5" strokeWidth={2.5} />
+              <span aria-hidden="true" className="hidden text-sm md:inline">{isActivePhase ? "Minimize" : "Back to chat"}</span>
             </button>
 
             <div className="flex min-w-0 flex-1 flex-col items-center">
-              <div className="flex items-center gap-2">
-                <p className="truncate text-[15px] font-medium text-[var(--cream)]">{partnerName}</p>
+              <div className="flex max-w-full items-center gap-2 md:justify-center">
+                <h1 className="truncate text-[15px] font-medium text-cream md:text-xl md:font-semibold">{partnerName}</h1>
                 {/* Remote-mute / camera-off badges — always labeled */}
                 {sa.remoteMuted && (isActivePhase || isHandshake) && (
                   <span className="flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-[10px] text-[var(--cream)]">
@@ -412,7 +405,7 @@ function CallScreen() {
               </div>
               <p
                 aria-hidden="true"
-                className={`text-[12px] ${state === "reconnecting" ? "animate-pulse text-[var(--gold)]" : "text-[var(--muted)]"}`}
+                className={`text-[12px] md:mt-1 md:text-sm ${state === "reconnecting" ? "animate-pulse text-[var(--gold)]" : "text-[var(--muted)]"}`}
               >
                 {statusLabel} {isActivePhase && <CallTimer />}
               </p>
@@ -438,7 +431,7 @@ function CallScreen() {
           {/* Center: identity / avatar for voice & waiting phases */}
           {(sa.callType === "voice" || !showRemoteMedia || isIncoming || isOutgoingWait) && (
             <div className="flex flex-1 items-center justify-center">
-              <div className="relative flex items-center justify-center">
+              <div className="relative flex items-center justify-center md:scale-125">
                 {/* Pulse rings only while ringing — no decorative animation while connected */}
                 {isOutgoingWait && !pageHidden && (
                   <>
@@ -505,8 +498,7 @@ function CallScreen() {
             onPointerMove={onPipMove}
             onPointerUp={onPipUp}
             onPointerCancel={onPipUp}
-            style={{ ...defaultPipStyle, touchAction: "none" }}
-            className={`absolute z-20 h-36 w-[92px] overflow-hidden rounded-[12px] border border-white/20 bg-black shadow-lg ${
+            className={`absolute bottom-[116px] right-4 z-20 h-36 w-[92px] touch-none overflow-hidden md:bottom-5 md:right-5 md:h-auto md:w-[clamp(9rem,17vw,15rem)] md:aspect-video rounded-[12px] border border-white/20 bg-black shadow-lg ${
               pipDragging ? "cursor-grabbing" : "cursor-grab"
             }`}
           >
@@ -521,7 +513,7 @@ function CallScreen() {
           </div>
         )}
         {showVideo && !sa.cameraOn && !isIncoming && (
-          <div className="absolute left-4 bottom-[calc(env(safe-area-inset-bottom,0px)+9.5rem)] z-20 rounded-full bg-black/45 px-3 py-1.5 text-[11px] text-[var(--cream)] backdrop-blur-sm">
+          <div className="absolute left-4 bottom-[calc(env(safe-area-inset-bottom,0px)+9.5rem)] z-20 rounded-full bg-black/45 px-3 py-1.5 text-[11px] text-[var(--cream)] backdrop-blur-sm md:bottom-5 md:left-5 md:text-xs">
             Your camera is off
           </div>
         )}
@@ -529,11 +521,12 @@ function CallScreen() {
 
       {/* ── Controls ─────────────────────────────────────────────────────── */}
       {!isIncoming && !isTerminal && (
-        <div className="flex items-center justify-center gap-4 py-4 pb-[max(env(safe-area-inset-bottom,0px),1.25rem)]">
+        <div role="group" aria-label="Call controls" className="flex shrink-0 items-center justify-center gap-3 py-4 pb-[max(env(safe-area-inset-bottom,0px),1.25rem)] sm:gap-4 md:mx-auto md:w-fit md:rounded-[24px] md:border md:border-white/10 md:bg-[#18181A]/95 md:px-4 md:py-3 md:shadow-xl">
           <RoundButton
             onClick={() => callEngine.toggleMute()}
             pressed={sa.muted}
             label={sa.muted ? "Unmute microphone" : "Mute microphone"}
+            desktopLabel={sa.muted ? "Unmute" : "Mute"}
             className={`text-[var(--cream)] ${sa.muted ? "bg-[#7E1A21]" : "bg-white/10 active:bg-white/20"}`}
           >
             {sa.muted ? <MicOff className="h-5 w-5" /> : <Mic className="h-5 w-5" />}
@@ -546,6 +539,7 @@ function CallScreen() {
                 onClick={() => void callEngine.toggleCamera()}
                 pressed={!sa.cameraOn}
                 label={sa.cameraOn ? "Turn camera off" : "Turn camera on"}
+                desktopLabel={sa.cameraOn ? "Camera off" : "Camera on"}
                 className={`text-[var(--cream)] ${sa.cameraOn ? "bg-white/10 active:bg-white/20" : "bg-[#7E1A21]"}`}
               >
                 {sa.cameraOn ? <Video className="h-5 w-5" /> : <VideoOff className="h-5 w-5" />}
@@ -575,6 +569,7 @@ function CallScreen() {
               <RoundButton
                 onClick={() => void callEngine.enableVideoFromVoice()}
                 label="Turn camera on"
+                desktopLabel="Camera on"
                 className="bg-white/10 text-[var(--cream)] active:bg-white/20"
               >
                 <VideoOff className="h-5 w-5" />
@@ -607,7 +602,7 @@ function CallScreen() {
         {audioRouteOpen && (
           <m.div
             initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-            className="absolute inset-0 z-40 flex items-end bg-black/60 p-4"
+            className="absolute inset-0 z-40 flex items-end bg-black/60 p-4 md:items-center"
             onClick={() => setAudioRouteOpen(false)}
           >
             <m.div
@@ -617,7 +612,7 @@ function CallScreen() {
             >
               <p className="mb-3 text-[14px] font-semibold text-white">Audio output</p>
               {audioOutputs.length === 0 && (
-                <p className="text-[13px] text-white/50">No separate speakers found. Your phone&apos;s speaker comes from the system.</p>
+                <p className="text-[13px] text-white/50">No separate audio outputs found. This call uses your system output.</p>
               )}
               <div className="flex flex-col gap-2">
                 {audioOutputs.map((d) => (
@@ -665,7 +660,7 @@ function CallScreen() {
         {isTerminal && (
           <m.div
             initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-            className="absolute inset-0 z-50 flex flex-col items-center justify-center gap-4 bg-[#0F0D0B]/97 px-8 text-center"
+            className="absolute inset-0 z-50 flex flex-col items-center justify-center gap-4 bg-[#0F0D0B]/[0.97] px-8 text-center md:inset-5 md:rounded-[28px] md:border md:border-white/10 lg:inset-6"
           >
             <div className="rounded-full bg-white/5 p-6 ring-1 ring-white/10">
               {state === "failed" ? (

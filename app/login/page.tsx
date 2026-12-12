@@ -3,16 +3,21 @@
 import { useState, useEffect, useCallback, useLayoutEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
-import { Lock, ChevronRight, ChevronLeft } from "lucide-react";
+import { Lock, Fingerprint, ChevronRight, ChevronLeft } from "lucide-react";
+import AuthBackdrop from "@/components/AuthBackdrop";
 import { supabase } from "@/lib/supabase";
 import PinPad from "@/components/PinPad";
 import {
   CONVERSATION_ID,
   cacheTogetherSince,
   dayCountSince,
+  hasCompletedOnboarding,
   hasLocalPin,
   loadCachedTogetherSince,
   loadProfile,
+  lockApp,
+  persistOnboarding,
+  setLocalPin,
   setSignInNotice,
   setUnlocked,
   signOutAndWipe,
@@ -48,6 +53,9 @@ export default function Login() {
   const greetingSeededRef = useRef(false);
 
   const [showPinPad, setShowPinPad] = useState(false);
+  const [creatingPin, setCreatingPin] = useState(false);
+  const [firstPin, setFirstPin] = useState("");
+  const [destination, setDestination] = useState<"/home" | "/onboarding/together-since" | null>(null);
 
   // ── Paint from the device cache immediately ────────────────────────────────
   // The screen must never wait on an auth round-trip: name/avatar/greeting and
@@ -67,16 +75,26 @@ export default function Login() {
   }, []);
 
   // ── Guard: needs a real session; a device without a PIN must set one first ──
-  // Runs in the background and only ever *redirects* on failure — it never
-  // blocks or blanks the lock screen (previously this returned null until
-  // getSession() resolved, which is the slow, empty screen users noticed).
+  // The layout paints immediately while the account and device lock are checked.
   useEffect(() => {
     let cancelled = false;
+    lockApp();
     (async () => {
-      const profile = await loadProfile({ useCache: true });
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) { if (!cancelled) router.replace("/signin"); return; }
+      const profile = await loadProfile({ useCache: true, session });
       if (cancelled) return;
       if (!profile) { router.replace("/signin"); return; }
-      if (!hasLocalPin()) { router.replace("/onboarding/pin-setup"); return; }
+
+      const completed = hasCompletedOnboarding(session);
+      const hasPin = hasLocalPin();
+      if (!completed && !hasPin) { router.replace("/onboarding/profile"); return; }
+      if (completed) void persistOnboarding(session);
+      setDestination(completed ? "/home" : "/onboarding/together-since");
+      if (!hasPin) {
+        setCreatingPin(true);
+        setShowPinPad(true);
+      }
 
       const name = profile.nickname ?? profile.name;
       setUserName(name);
@@ -127,21 +145,21 @@ export default function Login() {
   }, []);
 
   const handleBiometrics = useCallback(async () => {
+    if (!destination || creatingPin) return;
     const result = await authenticateBiometrics();
     if (result.ok) {
       setUnlocked();
-      router.replace("/home");
+      router.replace(destination);
       return;
     }
     if (result.error && !result.cancelled) {
       setErrorMsg(result.error);
       setTimeout(() => setErrorMsg(""), 2000);
     }
-  }, [router]);
-
-
+  }, [creatingPin, destination, router]);
 
   const handleUnlockClick = () => {
+    if (!destination) return;
     if (bioAvailable) {
       handleBiometrics();
     } else {
@@ -152,11 +170,26 @@ export default function Login() {
   // ── PIN verification (local only) ─────────────────────────────────────────
   const handlePinComplete = useCallback(
     async (pin: string) => {
+      if (!destination) return;
+      if (creatingPin) {
+        if (!firstPin) { setFirstPin(pin); return; }
+        if (pin !== firstPin) {
+          setPinError(true);
+          setErrorMsg("PINs do not match. Try again.");
+          setTimeout(() => { setPinError(false); setErrorMsg(""); setFirstPin(""); }, 900);
+          return;
+        }
+        await setLocalPin(pin);
+        setUnlocked();
+        router.replace("/home");
+        return;
+      }
+
       const { ok, attemptsLeft } = await verifyLocalPin(pin);
 
       if (ok) {
         setUnlocked();
-        router.replace("/home");
+        router.replace(destination);
         return;
       }
 
@@ -171,35 +204,29 @@ export default function Login() {
       );
       setTimeout(() => { setPinError(false); setErrorMsg(""); }, 900);
     },
-    [router, failSignOut],
+    [creatingPin, destination, firstPin, router, failSignOut],
   );
 
   return (
-    <main className="shell-h relative mx-auto flex w-full max-w-md flex-col font-notch overflow-hidden">
+    <main className="shell-h relative mx-auto flex w-full max-w-md shrink-0 flex-col overflow-hidden font-notch md:grid md:max-w-6xl md:grid-cols-2 md:gap-6 md:overflow-y-auto md:px-6 md:py-6">
       {/* Back button */}
-      {showPinPad && (
+      {showPinPad && !creatingPin && (
         <button
           type="button"
           onClick={() => setShowPinPad(false)}
           aria-label="Go back"
-          className="absolute top-[max(env(safe-area-inset-top,0px),1.5rem)] left-6 z-30 flex h-11 w-11 items-center justify-center rounded-full bg-[var(--wine)] shadow-[0_4px_12px_rgba(188,21,41,0.35)] hover:scale-105 active:scale-95"
+          className="absolute top-[max(env(safe-area-inset-top,0px),1.5rem)] left-6 z-30 md:left-10 md:top-10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-gold flex h-11 w-11 items-center justify-center rounded-full bg-[var(--wine)] shadow-[0_4px_12px_rgba(188,21,41,0.35)] hover:scale-105 active:scale-95"
         >
           <ChevronLeft className="h-5 w-5 stroke-[3] text-white mr-[2px]" />
         </button>
       )}
 
-      {/* Blurred Background */}
-      <div
-        className="absolute inset-0 z-0 scale-[1.08] bg-cover bg-center bg-no-repeat blur-md"
-        style={{ backgroundImage: "url('/images/welcome-couple.jpeg')" }}
-      />
-      {/* Overlay to ensure text readability */}
-      <div className="absolute inset-0 z-0 bg-black/40" />
+      <AuthBackdrop />
 
       {/* Top — together counter */}
-      <div className="relative z-10 flex flex-1 flex-col items-center justify-center gap-1 px-4 pt-28 pb-8">
+      <div className="relative z-10 flex flex-1 flex-col items-center justify-center gap-1 px-4 pt-28 pb-8 md:col-start-1 md:row-start-1 md:items-start md:justify-end md:p-9 lg:p-12">
         <div
-          className="text-[52px] font-normal leading-none text-[var(--cream)] flex items-center justify-center"
+          className="text-[52px] font-normal leading-none md:text-[44px] lg:text-[64px] text-[var(--cream)] flex items-center justify-center"
           style={{ fontFamily: "var(--font-fraunces), serif" }}
         >
           <span>
@@ -222,61 +249,69 @@ export default function Login() {
 
       {!showPinPad ? (
         <div
-          className="relative z-10 flex flex-col items-center gap-6 rounded-t-[36px] border-t border-white/10 bg-[#18181A]/90 px-6 backdrop-blur-2xl pb-[calc(env(safe-area-inset-bottom,0px)+4rem)] pt-10 shadow-[0_-8px_30px_rgba(0,0,0,0.35)]"
+          className="relative z-10 flex flex-col items-center gap-6 rounded-t-[36px] border-t border-white/10 bg-[#18181A]/90 px-6 backdrop-blur-2xl pb-[calc(env(safe-area-inset-bottom,0px)+4rem)] pt-10 shadow-[0_-8px_30px_rgba(0,0,0,0.35)] md:col-start-2 md:mx-auto md:my-auto md:w-full md:max-w-[28rem] md:rounded-[28px] md:border md:px-8 md:py-8 md:row-start-1"
         >
           <div className="flex h-[72px] w-[72px] items-center justify-center rounded-2xl">
             <Lock className="h-[60px] w-[60px] text-[var(--gold)]" strokeWidth={2} />
           </div>
 
-          <p className="mt-1 text-[26px] font-bold text-[var(--cream)] text-center font-notch tracking-tight px-2">
-            {greeting}
-          </p>
+          <h1 className="mt-1 break-words text-center font-notch text-[26px] font-bold tracking-tight text-cream md:text-[32px]">
+            {greeting || "Unlock Just Us"}
+          </h1>
 
           <SlideButton onUnlock={handleUnlockClick} />
+          <button type="button" onClick={handleUnlockClick} disabled={!destination} className="hidden min-h-12 w-full max-w-xs items-center justify-center gap-3 rounded-2xl bg-wine px-5 py-3 text-base font-semibold text-cream shadow-lg hover:bg-wine-light md:flex focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-gold">
+            {bioAvailable ? <Fingerprint className="h-5 w-5" aria-hidden="true" /> : <Lock className="h-5 w-5" aria-hidden="true" />}
+            {bioAvailable ? "Unlock with biometrics" : "Enter PIN"}
+          </button>
 
-          {errorMsg && !showPinPad && (
-            <p className="text-[15px] text-red-400">{errorMsg}</p>
+          {errorMsg && (
+            <p role="alert" className="text-center text-[15px] text-red-400">{errorMsg}</p>
           )}
 
           <button
             type="button"
             onClick={() => setShowPinPad(true)}
-            className="py-3 text-[15px] text-white/60 hover:text-white"
+            disabled={!destination}
+            className={`rounded-lg py-3 text-[15px] text-white/70 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-gold ${bioAvailable ? "" : "md:hidden"}`}
           >
             Use PIN instead
           </button>
         </div>
       ) : (
         <div
-          className="relative z-10 flex flex-col items-center gap-5 rounded-t-[36px] border-t border-white/10 bg-[#18181A]/90 px-6 backdrop-blur-2xl pb-[calc(env(safe-area-inset-bottom,0px)+6rem)] pt-8 shadow-[0_-8px_30px_rgba(0,0,0,0.35)]"
+          className="relative z-10 flex flex-col items-center gap-5 rounded-t-[36px] border-t border-white/10 bg-[#18181A]/90 px-6 backdrop-blur-2xl pb-[calc(env(safe-area-inset-bottom,0px)+6rem)] pt-8 shadow-[0_-8px_30px_rgba(0,0,0,0.35)] md:col-start-2 md:mx-auto md:my-auto md:w-full md:max-w-[28rem] md:rounded-[28px] md:border md:px-8 md:py-8 md:row-start-1"
         >
           {/* Avatar */}
           <div
-            className="flex h-[52px] w-[52px] items-center justify-center rounded-full text-[18px] font-semibold text-[var(--cream)] shadow-md mt-6"
+            className="flex h-[52px] w-[52px] items-center justify-center rounded-full text-[18px] font-semibold text-[var(--cream)] shadow-md mt-6 md:mt-0"
             style={{ backgroundColor: avatarColor }}
           >
             {initial}
           </div>
 
+          {creatingPin && <p className="max-w-xs text-center text-sm text-cream/75">Choose a PIN to unlock Just Us on this device.</p>}
           <PinPad
+            key={firstPin ? "confirm" : "enter"}
             onComplete={handlePinComplete}
             error={pinError}
-            label="Enter PIN"
-            showBiometric={bioAvailable}
+            label={creatingPin ? firstPin ? "Confirm your PIN" : "Create a four-digit PIN" : "Enter PIN"}
+            keyboardInput
+            showBiometric={bioAvailable && !creatingPin}
             onBiometric={handleBiometrics}
           />
 
           {errorMsg && (
-            <p className="text-[14px] text-red-400">{errorMsg}</p>
+            <p role="alert" className="text-center text-[14px] text-red-400">{errorMsg}</p>
           )}
 
-          <button
+          {!creatingPin && <button
             type="button"
-            onClick={() => router.push("/onboarding/pin-setup")}
+            onClick={() => void failSignOut("Sign in to choose a new PIN for this device.")}
             className="text-[14px] text-white/60 underline-offset-2 active:underline hover:text-white"
           >
             Forgot PIN?
-          </button>
+          </button>}
         </div>
       )}
     </main>
@@ -346,7 +381,7 @@ function SlideButton({ onUnlock }: { onUnlock: () => void }) {
   };
 
   return (
-    <div className="relative mt-4 flex h-[64px] w-[260px] items-center rounded-full bg-white/[0.85] backdrop-blur-xl border border-white/60 p-2 shadow-[inset_0_1.5px_2px_rgba(255,255,255,0.85),0_10px_24px_-6px_rgba(188,21,41,0.4)] overflow-hidden">
+    <div className="relative mt-4 flex h-[64px] w-[260px] items-center rounded-full bg-white/[0.85] backdrop-blur-xl md:hidden border border-white/60 p-2 shadow-[inset_0_1.5px_2px_rgba(255,255,255,0.85),0_10px_24px_-6px_rgba(188,21,41,0.4)] overflow-hidden">
       <div
         ref={labelRef}
         className="absolute inset-0 z-0 flex items-center justify-center pl-6 pointer-events-none"

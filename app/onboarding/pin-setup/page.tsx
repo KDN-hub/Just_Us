@@ -7,7 +7,7 @@ import { m, AnimatePresence } from "framer-motion";
 import MotionProvider from "@/components/MotionProvider";
 import { supabase } from "@/lib/supabase";
 import PinPad from "@/components/PinPad";
-import { CONVERSATION_ID, loadProfile, markSetupComplete, setLocalPin, setUnlocked } from "@/lib/auth";
+import { CONVERSATION_ID, loadProfile, persistOnboarding, setLocalPin, setUnlocked } from "@/lib/auth";
 import { isBiometricsSupported, registerBiometrics } from "@/lib/biometrics";
 
 type Mode = "set" | "confirm" | "biometric";
@@ -48,7 +48,7 @@ export default function PinSetup() {
       .maybeSingle();
 
     if (conv?.together_since) {
-      markSetupComplete();
+      await persistOnboarding();
       router.replace("/chat");
     } else {
       router.replace("/onboarding/together-since");

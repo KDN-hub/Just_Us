@@ -22,6 +22,8 @@ const withPWA = require("next-pwa")({
   register: true,
   skipWaiting: true,
   disable: process.env.NODE_ENV === "development",
+  // Next.js keeps this manifest on the server. A 404 during precache blocks installation.
+  buildExcludes: [/app-build-manifest\.json$/],
   // Keeps next-pwa's default exclusion ('!noprecache/**/*') and drops three
   // unreferenced heavy files from the precache list. images/logo.png and
   // icons/icon-source.png are ~1.5MB each; test.html is a dev artifact. All three

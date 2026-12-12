@@ -1,495 +1,373 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { motion, AnimatePresence, useDragControls } from "framer-motion";
-import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, Plus, X, ArrowLeft, Clock, Video, Loader2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import type { FormEvent, KeyboardEvent, ReactNode } from "react";
+import { motion, useDragControls } from "framer-motion";
+import { ChevronLeft, ChevronRight, Clock, Loader2, Pencil, Plus, X } from "lucide-react";
+import clsx from "clsx";
 import { supabase } from "@/lib/supabase";
 
 type CalendarEvent = {
   id: string;
   date_str: string;
   title: string;
-  description: string;
-  start_time?: string;
-  end_time?: string;
+  description: string | null;
+  start_time: string | null;
 };
 
-// Module-level cache so returning to Calendar fills the grid from the last known
-// events immediately, instead of waiting on a fresh network round-trip before
-// showing anything. Keyed by user id so switching accounts can never surface the
-// previous user's events; the effect below still revalidates in the background.
-let eventsCache: { userId: string | null; data: Record<string, CalendarEvent[]> } | null = null;
+type PlanDraft = Pick<CalendarEvent, "date_str" | "title" | "description" | "start_time"> & { id?: string };
+type EventsByDate = Record<string, CalendarEvent[]>;
 
-function writeEventsCache(data: Record<string, CalendarEvent[]>) {
-  const userId = typeof window !== "undefined" ? localStorage.getItem("user_id") : null;
-  eventsCache = { userId, data };
+const months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const eventColors = ["#1EA1F2", "#FFB100", "#A855F7", "#FF3E6C"];
+const dateFormat = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "short", day: "numeric" });
+const dateLabel = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" });
+const focusRing = "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold";
+const iconButton = clsx("flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white/75 hover:bg-white/10 hover:text-white", focusRing);
+const fieldClass = "w-full rounded-2xl border border-white/10 bg-[#18181A] p-4 text-base text-white outline-none placeholder:text-white/30 focus:border-gold";
+
+let eventsCache: { userId: string | null; data: EventsByDate } | null = null;
+
+function dateKey(date: Date) {
+  return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, "0"), String(date.getDate()).padStart(2, "0")].join("-");
 }
 
-export default function CalendarPage() {
-  const [currentDate, setCurrentDate] = useState(new Date());
-  
-  // Set default selected date to today
-  const initTodayStr = `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}-${String(new Date().getDate()).padStart(2, '0')}`;
-  const [selectedDateStr, setSelectedDateStr] = useState<string>(initTodayStr);
-  const [events, setEvents] = useState<Record<string, CalendarEvent[]>>({});
-  
-  // Add Event Full Page State
-  const [isAddingEvent, setIsAddingEvent] = useState(false);
-  const [isMonthPickerOpen, setIsMonthPickerOpen] = useState(false);
-  const [pickerYear, setPickerYear] = useState(new Date().getFullYear());
-  const [isSaving, setIsSaving] = useState(false);
-  const dragControls = useDragControls();
-  const monthDragControls = useDragControls();
-  const [newEventTitle, setNewEventTitle] = useState("");
-  const [newEventDesc, setNewEventDesc] = useState("");
-  const [newEventStart, setNewEventStart] = useState("");
-  const [newEventEnd, setNewEventEnd] = useState("");
+function sortPlans(plans: CalendarEvent[]) {
+  return plans.sort((a, b) => (a.start_time || "").localeCompare(b.start_time || "") || a.title.localeCompare(b.title));
+}
 
-  const year = currentDate.getFullYear();
-  const month = currentDate.getMonth();
+function CalendarDialog({ title, onClose, children, picker = false }: {
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+  picker?: boolean;
+}) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const drag = useDragControls();
 
-  const daysInMonth = new Date(year, month + 1, 0).getDate();
-  const daysInPrevMonth = new Date(year, month, 0).getDate();
-  
-  const firstDayRaw = new Date(year, month, 1).getDay();
-  const firstDay = (firstDayRaw + 6) % 7; 
-  
-  const monthNames = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-  
   useEffect(() => {
-    // Paint from the last known events for this user right away (one extra commit,
-    // no network wait), then revalidate below.
-    const userId = typeof window !== "undefined" ? localStorage.getItem("user_id") : null;
-    if (eventsCache && eventsCache.userId === userId) {
-      setEvents(eventsCache.data);
-    }
-
-    async function fetchEvents() {
-      const { data, error } = await supabase.from("calendar_events").select("*");
-      if (data && !error) {
-        const evMap: Record<string, CalendarEvent[]> = {};
-        data.forEach((ev: any) => {
-          if (!evMap[ev.date_str]) evMap[ev.date_str] = [];
-          evMap[ev.date_str].push(ev);
-        });
-        // sort each day by start_time
-        for (const k in evMap) {
-          evMap[k].sort((a, b) => (a.start_time || "00:00").localeCompare(b.start_time || "00:00"));
-        }
-        writeEventsCache(evMap);
-        setEvents(evMap);
-      }
-    }
-    
-    fetchEvents();
-    
-    // Real-time synchronization
-    const channel = supabase.channel('calendar_changes')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'calendar_events' }, () => {
-        fetchEvents();
-      })
-      .subscribe();
-      
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    const opener = document.activeElement;
+    dialog.showModal();
+    dialog.querySelector<HTMLElement>("[data-dialog-focus]")?.focus();
     return () => {
-      supabase.removeChannel(channel);
+      dialog.close();
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
     };
   }, []);
 
-  const handlePrevMonth = () => setCurrentDate(new Date(year, month - 1, 1));
-  const handleNextMonth = () => setCurrentDate(new Date(year, month + 1, 1));
-
-  const handleAddEvent = async () => {
-    if (!selectedDateStr || !newEventTitle.trim() || isSaving) return;
-    setIsSaving(true);
-    
-    const newEv = {
-      date_str: selectedDateStr,
-      title: newEventTitle,
-      description: newEventDesc,
-      start_time: newEventStart,
-      end_time: newEventEnd,
-    };
-    
-    const { data, error } = await supabase.from("calendar_events").insert([newEv]).select();
-    
-    let addedEv = data ? data[0] : { ...newEv, id: Math.random().toString() };
-    
-    setEvents(prev => {
-      const dayArr = [...(prev[selectedDateStr] || []), addedEv];
-      dayArr.sort((a, b) => (a.start_time || "00:00").localeCompare(b.start_time || "00:00"));
-      const next = { ...prev, [selectedDateStr]: dayArr };
-      writeEventsCache(next);
-      return next;
-    });
-    
-    setNewEventTitle("");
-    setNewEventDesc("");
-    setNewEventStart("");
-    setNewEventEnd("");
-    setIsSaving(false);
-    setIsAddingEvent(false);
-  };
-  
-  const handleDeleteEvent = async (id: string, dateStr: string) => {
-    // Optimistic update: Instantly remove the event from the UI so it feels snappy!
-    setEvents(prev => {
-      const next = { ...prev, [dateStr]: prev[dateStr].filter(e => e.id !== id) };
-      writeEventsCache(next);
-      return next;
-    });
-
-    // Perform database deletion in the background
-    await supabase.from("calendar_events").delete().eq("id", id);
-  };
-
-  const renderGrid = () => {
-    const days = [];
-    const totalCells = 42;
-    const colors = ['bg-[#1EA1F2]', 'bg-[#FFB100]', 'bg-[#A855F7]', 'bg-[#FF3E6C]'];
-
-    for (let i = 0; i < firstDay; i++) {
-      const d = daysInPrevMonth - firstDay + i + 1;
-      days.push(
-        <div key={`prev-${i}`} className="relative flex aspect-[0.75] w-full flex-col items-center justify-start pt-[12px] bg-[#18181A] text-[17px] font-medium text-white/20">
-          {d}
-        </div>
-      );
-    }
-    
-    for (let d = 1; d <= daysInMonth; d++) {
-      const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-      const dayEvents = events[dateStr] || [];
-      
-      const isToday = new Date().toDateString() === new Date(year, month, d).toDateString();
-      const isSelected = selectedDateStr === dateStr;
-      
-      days.push(
-        <button
-          key={`current-${d}`}
-          onClick={() => {
-            if (selectedDateStr === dateStr) {
-              setIsAddingEvent(true);
-            } else {
-              setSelectedDateStr(dateStr);
-            }
-          }}
-          className={`relative flex aspect-[0.75] w-full flex-col items-center justify-start pt-[8px] text-[17px] font-medium active:bg-white/5
-            ${isSelected ? "bg-white/10 ring-1 ring-white ring-inset z-10" : "bg-[#18181A] hover:bg-white/5"}
-          `}
-        >
-          <div className={`flex h-[34px] w-[34px] items-center justify-center rounded-full ${
-            isToday 
-              ? "bg-[var(--wine)] text-white font-bold shadow-md" 
-              : isSelected 
-                ? "bg-white/20 text-white" 
-                : "text-white/90"
-          }`}>
-            {d}
-          </div>
-          
-          <div className="absolute bottom-3 flex w-full justify-center gap-[4px] px-1 flex-wrap">
-            {dayEvents.slice(0, 3).map((ev, idx) => (
-              <div key={idx} className={`h-[5px] w-[5px] rounded-full ${colors[idx % 4]}`} />
-            ))}
-            {dayEvents.length > 3 && <div className="h-[5px] w-[5px] rounded-full bg-white/50" />}
-          </div>
-        </button>
-      );
-    }
-    
-    const remainingCells = totalCells - (firstDay + daysInMonth);
-    for (let i = 1; i <= remainingCells; i++) {
-      days.push(
-        <div key={`next-${i}`} className="relative flex aspect-[0.75] w-full flex-col items-center justify-start pt-[12px] bg-[#18181A] text-[17px] font-medium text-white/20">
-          {i}
-        </div>
-      );
-    }
-    
-    return days;
-  };
-
-  const selectedDateEvents = selectedDateStr ? (events[selectedDateStr] || []) : [];
-  
-  // Format selected date (e.g., "Thursday, Oct 12")
-  const selectedDateFormatted = selectedDateStr 
-    ? new Date(selectedDateStr + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })
-    : '';
-
-  const eventColors = ['#1EA1F2', '#FFB100', '#A855F7', '#FF3E6C'];
-
   return (
-    <div 
-      className="relative flex min-h-full w-full flex-col px-4 pt-[max(env(safe-area-inset-top,0px),4.5rem)] pb-28"
+    <dialog
+      ref={dialogRef}
+      aria-labelledby="calendar-dialog-title"
+      onCancel={(event) => { event.preventDefault(); onClose(); }}
+      onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}
+      className={clsx(
+        "fixed inset-x-0 bottom-0 top-auto z-[100] m-0 w-full max-w-none overflow-visible border-0 bg-transparent p-0 text-cream backdrop:bg-black/60 backdrop:backdrop-blur-sm md:inset-0 md:m-auto md:h-fit md:max-w-lg",
+        picker ? "h-[65dvh]" : "h-[85dvh]",
+      )}
     >
-      
-      {/* Calendar Grid Container */}
-      <div className="mt-0 shrink-0">
-        <div className="mb-6 flex items-center justify-between px-2">
-          <button 
-            onClick={() => {
-              setPickerYear(year);
-              setIsMonthPickerOpen(true);
-            }}
-            className="text-[28px] font-bold text-white flex items-center gap-2 active:opacity-70"
-          >
-            {monthNames[month]} {year} 
-            <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" fill="currentColor" viewBox="0 0 256 256" className="text-white/40 ml-1 mt-1">
-              <path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192a88,88,0,1,1,88-88A88.1,88.1,0,0,1,128,216Zm45.66-109.66a8,8,0,0,1,0,11.32l-40,40a8,8,0,0,1-11.32,0l-40-40a8,8,0,0,1,11.32-11.32L128,140.69l34.34-34.35A8,8,0,0,1,173.66,106.34Z"></path>
-            </svg>
+      <motion.div
+        drag="y"
+        dragListener={false}
+        dragControls={drag}
+        dragConstraints={{ top: 0, bottom: 0 }}
+        dragElastic={0.25}
+        onDragEnd={(_, info) => { if (info.offset.y > 100 || info.velocity.y > 500) onClose(); }}
+        className="flex h-full max-h-[90dvh] flex-col overflow-hidden rounded-t-[36px] border border-white/10 bg-card shadow-2xl md:h-auto md:rounded-[28px]"
+      >
+        <div onPointerDown={(event) => drag.start(event)} className="flex h-8 shrink-0 touch-none items-center justify-center md:hidden" aria-hidden="true">
+          <div className="h-1.5 w-12 rounded-full bg-white/20" />
+        </div>
+        <div className="flex shrink-0 items-center gap-4 px-6 pb-2 pt-2 md:justify-between md:pt-5">
+          <button type="button" aria-label={"Close " + title.toLowerCase()} onClick={onClose} className={clsx("flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-wine text-cream md:order-last md:bg-white/10 md:hover:bg-white/20", focusRing)}>
+            <ChevronLeft className="h-6 w-6 md:hidden" aria-hidden="true" />
+            <X className="hidden h-5 w-5 md:block" aria-hidden="true" />
           </button>
-          <div className="flex gap-4 items-center text-white/70">
-            <div className="flex gap-2">
-              <button onClick={handlePrevMonth} className="hover:text-white"><ChevronLeft className="h-8 w-8" /></button>
-              <button onClick={handleNextMonth} className="hover:text-white"><ChevronRight className="h-8 w-8" /></button>
-            </div>
-          </div>
+          <h2 id="calendar-dialog-title" className="text-2xl font-bold">{title}</h2>
         </div>
-        
-        <div className="flex w-full justify-between px-2 mb-3">
-          {['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map(day => (
-            <div key={day} className="w-full text-center text-[14px] font-bold text-white/40 uppercase tracking-widest">
-              {day}
-            </div>
-          ))}
-        </div>
-        
-        <div className="overflow-hidden rounded-[24px] border border-white/10 bg-white/10 backdrop-blur-xl shadow-2xl">
-          <div className="grid grid-cols-7 gap-[1px]">
-            {renderGrid()}
-          </div>
-        </div>
-      </div>
-
-      {/* Inline Event List for Selected Date */}
-      <div className="mt-8 px-2 flex-1 flex flex-col">
-        <h3 className="text-[18px] font-medium text-white mb-4">{selectedDateFormatted}</h3>
-        
-        {selectedDateEvents.length === 0 ? (
-          <div className="flex-1 flex flex-col items-center justify-start pt-6">
-            <p className="text-[16px] text-white/80 font-semibold tracking-wide">No events planned for today</p>
-            <p className="text-[13px] text-white/40 mt-1 text-center px-4">Tap the date again to add a plan</p>
-          </div>
-        ) : (
-          <div className="flex flex-col gap-4">
-            {selectedDateEvents.map((ev, idx) => (
-              <div 
-                key={ev.id} 
-                className="relative flex items-stretch rounded-[20px] bg-[#18181A]/90 p-4 shadow-lg border border-white/5 group"
-                style={{ borderLeftWidth: '6px', borderLeftColor: eventColors[idx % 4] }}
-              >
-                {/* Time Block */}
-                <div className="w-[60px] shrink-0 flex flex-col items-start pt-0.5 border-r border-white/10 pr-3 mr-3">
-                  <span className="text-[14px] font-bold text-white leading-none">{ev.start_time || "--:--"}</span>
-                </div>
-                
-                {/* Details Block */}
-                <div className="flex-1">
-                  <h4 className="text-[16px] font-semibold text-white leading-tight">{ev.title}</h4>
-                  {ev.description && (
-                    <div className="mt-1.5 flex items-center gap-1.5 text-white/50 text-[13px]">
-                      {ev.description}
-                    </div>
-                  )}
-                </div>
-                
-                <button 
-                  onClick={() => handleDeleteEvent(ev.id, ev.date_str)}
-                  className="absolute right-3 top-3 flex h-8 w-8 items-center justify-center rounded-full bg-[var(--wine)] text-white shadow-md opacity-0 group-hover:opacity-100 md:opacity-100 active:scale-95"
-                >
-                  <X className="h-4 w-4" strokeWidth={2.5} />
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-        
-        {/* Add Plan Button directly in flow */}
-        <button
-          onClick={() => setIsAddingEvent(true)}
-          className="mt-6 mb-12 w-full py-4 flex items-center justify-center gap-2 rounded-2xl bg-white/10 text-white font-semibold hover:bg-white/20 active:scale-[0.98] shadow-md border border-white/5"
-        >
-          <Plus className="h-5 w-5" /> Add a plan
-        </button>
-      </div>
-
-      {/* Add Event Bottom Sheet Slide-Up */}
-      <AnimatePresence>
-        {isAddingEvent && (
-          <div className="fixed inset-0 z-[100] flex flex-col justify-end font-sans">
-            <motion.div 
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              className="absolute inset-0 bg-black/60 backdrop-blur-sm"
-              onClick={() => setIsAddingEvent(false)}
-            />
-            
-            <motion.div
-              initial={{ y: "100%" }}
-              animate={{ y: 0 }}
-              exit={{ y: "100%" }}
-              transition={{ type: "spring", damping: 25, stiffness: 200 }}
-              drag="y"
-              dragConstraints={{ top: 0 }}
-              dragSnapToOrigin={true}
-              dragListener={false}
-              dragControls={dragControls}
-              onDragEnd={(e, info) => {
-                if (info.offset.y > 100 || info.velocity.y > 500) {
-                  setIsAddingEvent(false);
-                }
-              }}
-              className="relative flex h-[85vh] w-full flex-col rounded-t-[36px] bg-[var(--card)] shadow-[0_-8px_30px_rgba(0,0,0,0.5)] border-t border-white/5"
-            >
-              {/* Drag Handle Area */}
-              <div 
-                className="w-full flex flex-col items-center touch-none cursor-grab active:cursor-grabbing"
-                onPointerDown={(e) => dragControls.start(e)}
-              >
-                {/* Pull indicator */}
-                <div className="mx-auto mt-4 h-1.5 w-12 rounded-full bg-white/20" />
-
-                {/* Header */}
-                <div className="mt-4 px-6 pb-2 w-full flex items-center gap-4 min-h-[48px]">
-                  <button
-                    onPointerDown={(e) => e.stopPropagation()}
-                    onClick={() => setIsAddingEvent(false)}
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--wine)] text-white shadow-md active:scale-95"
-                  >
-                    <ChevronLeft className="h-6 w-6 pr-[2px]" strokeWidth={3} />
-                  </button>
-                  <h1 className="text-[24px] font-bold text-white tracking-tight pointer-events-none">New Plan</h1>
-                </div>
-              </div>
-
-              <div className="flex-1 overflow-y-auto px-6 pt-6 pb-32 flex flex-col gap-5">
-                
-                <div className="flex flex-col gap-2">
-                  <label className="text-[13px] font-semibold text-white/50 uppercase tracking-wider pl-1">Plan Title</label>
-                  <input
-                    type="text"
-                    placeholder="e.g. Dinner Date"
-                    value={newEventTitle}
-                    onChange={(e) => setNewEventTitle(e.target.value)}
-                    className="w-full rounded-2xl border border-white/10 bg-[#18181A] p-4 text-[16px] text-white outline-none placeholder:text-white/30 focus:border-[var(--wine)] focus:ring-1 focus:ring-[var(--wine)] shadow-sm"
-                    autoFocus
-                  />
-                </div>
-
-                <div className="flex flex-col gap-2">
-                  <label className="text-[13px] font-semibold text-white/50 uppercase tracking-wider pl-1">Time</label>
-                  <div className="relative">
-                    <input
-                      type="time"
-                      value={newEventStart}
-                      onChange={(e) => setNewEventStart(e.target.value)}
-                      className="w-full rounded-2xl border border-white/10 bg-[#18181A] p-4 text-[16px] text-white outline-none focus:border-[var(--wine)] focus:ring-1 focus:ring-[var(--wine)] shadow-sm [color-scheme:dark]"
-                    />
-                  </div>
-                </div>
-
-                <div className="flex flex-col gap-2">
-                  <label className="text-[13px] font-semibold text-white/50 uppercase tracking-wider pl-1">Details / Link</label>
-                  <textarea
-                    placeholder="Zoom link, location, or notes..."
-                    value={newEventDesc}
-                    onChange={(e) => setNewEventDesc(e.target.value)}
-                    className="w-full resize-none rounded-2xl border border-white/10 bg-[#18181A] p-4 text-[16px] text-white outline-none placeholder:text-white/30 focus:border-[var(--wine)] focus:ring-1 focus:ring-[var(--wine)] shadow-sm"
-                    rows={3}
-                  />
-                </div>
-
-                <button 
-                  onClick={handleAddEvent}
-                  disabled={!newEventTitle.trim() || isSaving}
-                  className="mt-4 w-full rounded-[20px] bg-[var(--wine)] p-4 text-[16px] font-bold text-white shadow-lg active:scale-[0.98] disabled:opacity-50 disabled:active:scale-100 flex items-center justify-center gap-2"
-                >
-                  {isSaving ? (
-                    <>
-                      <Loader2 className="h-5 w-5 animate-spin" />
-                      Saving...
-                    </>
-                  ) : (
-                    "Save Plan"
-                  )}
-                </button>
-
-              </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
-
-      {/* Month/Year Picker Slide-Up */}
-      <AnimatePresence>
-        {isMonthPickerOpen && (
-          <div className="fixed inset-0 z-[100] flex flex-col justify-end font-sans">
-            <motion.div 
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              className="absolute inset-0 bg-black/60 backdrop-blur-sm"
-              onClick={() => setIsMonthPickerOpen(false)}
-            />
-            
-            <motion.div
-              initial={{ y: "100%" }}
-              animate={{ y: 0 }}
-              exit={{ y: "100%" }}
-              transition={{ type: "spring", damping: 25, stiffness: 200 }}
-              drag="y"
-              dragConstraints={{ top: 0 }}
-              dragSnapToOrigin={true}
-              dragListener={false}
-              dragControls={monthDragControls}
-              onDragEnd={(e, info) => {
-                if (info.offset.y > 100 || info.velocity.y > 500) {
-                  setIsMonthPickerOpen(false);
-                }
-              }}
-              className="relative flex h-[65vh] w-full flex-col rounded-t-[36px] bg-[var(--card)] shadow-[0_-8px_30px_rgba(0,0,0,0.5)] border-t border-white/5"
-            >
-              {/* Drag Handle Area */}
-              <div 
-                className="w-full flex flex-col items-center touch-none cursor-grab active:cursor-grabbing"
-                onPointerDown={(e) => monthDragControls.start(e)}
-              >
-                <div className="mx-auto mt-4 h-1.5 w-12 rounded-full bg-white/20" />
-
-                <div className="mt-4 px-6 pb-4 w-full flex items-center justify-between">
-                  <button onClick={() => setPickerYear(y => y - 1)} className="p-2 text-white/70 hover:text-white active:scale-95"><ChevronLeft className="h-7 w-7" /></button>
-                  <h3 className="text-[22px] font-bold text-white">{pickerYear}</h3>
-                  <button onClick={() => setPickerYear(y => y + 1)} className="p-2 text-white/70 hover:text-white active:scale-95"><ChevronRight className="h-7 w-7" /></button>
-                </div>
-              </div>
-
-              <div className="flex-1 overflow-y-auto px-6 pb-32">
-                <div className="grid grid-cols-3 gap-3">
-                  {monthNames.map((m, i) => {
-                    const isCurrentMonth = i === month && pickerYear === year;
-                    return (
-                      <button
-                        key={m}
-                        onClick={() => {
-                          setCurrentDate(new Date(pickerYear, i, 1));
-                          setIsMonthPickerOpen(false);
-                        }}
-                        className={`flex items-center justify-center rounded-2xl py-4 text-[16px] font-semibold active:scale-95
-                          ${isCurrentMonth ? "bg-[var(--wine)] text-white shadow-md" : "bg-[#18181A] border border-white/5 text-white/80 hover:bg-white/10"}
-                        `}
-                      >
-                        {m.substring(0, 3)}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
-    </div>
+        {children}
+      </motion.div>
+    </dialog>
   );
 }
 
+export default function CalendarPage() {
+  const [selectedDate, setSelectedDate] = useState(() => new Date());
+  const [events, setEvents] = useState<EventsByDate>({});
+  const [draft, setDraft] = useState<PlanDraft | null>(null);
+  const [pickerYear, setPickerYear] = useState<number | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const [saveError, setSaveError] = useState("");
+  const fetchVersion = useRef(0);
+  const selectedButton = useRef<HTMLButtonElement>(null);
+  const focusSelectedDay = useRef(false);
+
+  const year = selectedDate.getFullYear();
+  const month = selectedDate.getMonth();
+  const selectedKey = dateKey(selectedDate);
+  const todayKey = dateKey(new Date());
+  const selectedPlans = events[selectedKey] ?? [];
+  const firstDay = (new Date(year, month, 1).getDay() + 6) % 7;
+
+  useEffect(() => {
+    const userId = localStorage.getItem("user_id");
+    let cancelled = false;
+    if (eventsCache?.userId === userId) setEvents(eventsCache.data);
+
+    async function fetchEvents() {
+      const version = ++fetchVersion.current;
+      const { data, error: fetchError } = await supabase.from("calendar_events").select("*");
+      if (cancelled || version !== fetchVersion.current || localStorage.getItem("user_id") !== userId) return;
+      if (fetchError || !data) {
+        setError("Could not load plans. Try opening Calendar again.");
+        return;
+      }
+
+      const byDate: EventsByDate = {};
+      for (const plan of data as CalendarEvent[]) (byDate[plan.date_str] ??= []).push(plan);
+      for (const plans of Object.values(byDate)) sortPlans(plans);
+      eventsCache = { userId, data: byDate };
+      setEvents(byDate);
+      setError("");
+    }
+
+    void fetchEvents();
+    const channel = supabase.channel("calendar_changes")
+      .on("postgres_changes", { event: "*", schema: "public", table: "calendar_events" }, fetchEvents)
+      .subscribe();
+
+    return () => {
+      cancelled = true;
+      void supabase.removeChannel(channel);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (focusSelectedDay.current) {
+      focusSelectedDay.current = false;
+      selectedButton.current?.focus();
+    }
+  }, [selectedDate]);
+
+  function showMonth(nextYear: number, nextMonth: number) {
+    const lastDay = new Date(nextYear, nextMonth + 1, 0).getDate();
+    setSelectedDate(new Date(nextYear, nextMonth, Math.min(selectedDate.getDate(), lastDay)));
+  }
+
+  function handleDayKey(event: KeyboardEvent<HTMLButtonElement>, day: Date) {
+    const offset = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[event.key];
+    if (offset !== undefined) {
+      event.preventDefault();
+      focusSelectedDay.current = true;
+      setSelectedDate(new Date(day.getFullYear(), day.getMonth(), day.getDate() + offset));
+    }
+  }
+
+  function openPlan(plan?: CalendarEvent) {
+    setSaveError("");
+    setDraft(plan ?? { date_str: selectedKey, title: "", description: "", start_time: "" });
+  }
+
+  function updateDay(key: string, update: (plans: CalendarEvent[]) => CalendarEvent[], userId: string | null) {
+    if (localStorage.getItem("user_id") !== userId) return;
+    fetchVersion.current++;
+    setEvents((previous) => {
+      const next = { ...previous, [key]: update(previous[key] ?? []) };
+      eventsCache = { userId, data: next };
+      return next;
+    });
+  }
+
+  async function savePlan(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!draft?.title.trim() || saving) return;
+
+    const userId = localStorage.getItem("user_id");
+    const { id, date_str, title, description, start_time } = draft;
+    const plan = { date_str, title: title.trim(), description, start_time };
+    setSaveError("");
+    setSaving(true);
+    const query = supabase.from("calendar_events");
+    const { data, error: saveFailure } = await (id ? query.update(plan).eq("id", id) : query.insert(plan)).select().single();
+    setSaving(false);
+
+    if (saveFailure || !data) {
+      setSaveError("Could not save this plan. Please try again.");
+      return;
+    }
+
+    const saved = data as CalendarEvent;
+    updateDay(saved.date_str, (plans) => sortPlans([...plans.filter((item) => item.id !== saved.id), saved]), userId);
+    setDraft(null);
+  }
+
+  async function deletePlan(plan: CalendarEvent) {
+    if (deletingId) return;
+    const userId = localStorage.getItem("user_id");
+    setDeletingId(plan.id);
+    setError("");
+    const { data, error: deleteFailure } = await supabase.from("calendar_events").delete().eq("id", plan.id).select("id").maybeSingle();
+    setDeletingId(null);
+
+    if (deleteFailure || !data) {
+      setError("Could not delete this plan. Please try again.");
+      return;
+    }
+
+    updateDay(plan.date_str, (plans) => plans.filter((item) => item.id !== plan.id), userId);
+    selectedButton.current?.focus();
+  }
+
+  return (
+    <div className="relative mx-auto flex min-h-full w-full max-w-[76rem] flex-col px-4 pb-28 pt-[max(env(safe-area-inset-top,0px),4.5rem)] md:px-6 md:pb-10 md:pt-7 lg:px-8">
+      <h1 className="mb-4 hidden font-notch text-3xl font-bold text-cream md:block">Calendar</h1>
+      <div className="flex flex-1 flex-col gap-8 xl:grid xl:grid-cols-[minmax(0,1fr)_minmax(16rem,19rem)] xl:items-start">
+        <section aria-label="Month view" className="min-w-0 shrink-0">
+          <div className="mb-6 flex items-center justify-between gap-2 px-2 md:mb-4 md:px-0">
+            <button type="button" onClick={() => setPickerYear(year)} aria-haspopup="dialog" className={clsx("flex items-center gap-2 rounded-lg text-[28px] font-bold text-white hover:text-cream active:opacity-70 md:text-2xl", focusRing)}>
+              {months[month]} {year} <Clock className="ml-1 mt-1 h-7 w-7 text-white/40 md:h-5 md:w-5" aria-hidden="true" />
+            </button>
+            <div className="flex gap-1">
+              <button type="button" onClick={() => showMonth(year, month - 1)} aria-label="Previous month" className={iconButton}><ChevronLeft className="h-8 w-8 md:h-6 md:w-6" aria-hidden="true" /></button>
+              <button type="button" onClick={() => showMonth(year, month + 1)} aria-label="Next month" className={iconButton}><ChevronRight className="h-8 w-8 md:h-6 md:w-6" aria-hidden="true" /></button>
+            </div>
+          </div>
+
+          <div className="mb-3 grid grid-cols-7 text-center text-[14px] font-bold uppercase tracking-widest text-white/50 md:tracking-normal" aria-hidden="true">
+            {["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"].map((day) => <span key={day}>{day}</span>)}
+          </div>
+          <div className="grid grid-cols-7 gap-px overflow-hidden rounded-[24px] border border-white/10 bg-white/10 shadow-2xl">
+            {Array.from({ length: 42 }, (_, index) => {
+              const date = new Date(year, month, index - firstDay + 1);
+              const key = dateKey(date);
+              const day = date.getDate();
+              const plans = events[key] ?? [];
+              const isSelected = key === selectedKey;
+              const isToday = key === todayKey;
+              const base = "relative flex w-full min-w-0 flex-col items-center justify-start bg-[#18181A] text-[17px] font-medium aspect-[0.75] md:aspect-auto md:min-h-[4.75rem] md:items-start";
+              if (date.getMonth() !== month) return <div key={key} className={clsx(base, "pt-3 text-white/20 md:px-3")} aria-hidden="true">{day}</div>;
+
+              return (
+                <button
+                  type="button"
+                  key={key}
+                  ref={isSelected ? selectedButton : undefined}
+                  aria-label={dateLabel.format(date) + (plans.length ? ", " + plans.length + (plans.length === 1 ? " plan" : " plans") : "")}
+                  aria-current={isToday ? "date" : undefined}
+                  aria-pressed={isSelected}
+                  tabIndex={isSelected ? 0 : -1}
+                  onKeyDown={(event) => handleDayKey(event, date)}
+                  onClick={() => { if (isSelected) openPlan(); else setSelectedDate(date); }}
+                  className={clsx(base, "pt-2 focus-visible:z-10 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-gold md:px-2 md:py-1.5 lg:px-3",
+                    isSelected ? "z-10 bg-white/10 ring-1 ring-inset ring-white md:bg-wine/25 md:ring-gold/70" : "hover:bg-white/5 active:bg-white/5")}
+                >
+                  <span className={clsx("flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full md:h-7 md:w-7 md:text-sm",
+                    isToday ? "bg-wine font-bold text-white shadow-md" : isSelected ? "bg-white/20 text-white" : "text-white/90")}>{day}</span>
+                  <span aria-hidden="true" className="absolute bottom-3 flex w-full flex-wrap justify-center gap-1 px-1 md:hidden">
+                    {plans.slice(0, 3).map((plan, i) => <span key={plan.id} style={{ backgroundColor: eventColors[i] }} className="h-[5px] w-[5px] rounded-full" />)}
+                    {plans.length > 3 && <span className="h-[5px] w-[5px] rounded-full bg-white/50" />}
+                  </span>
+                  <span aria-hidden="true" className="mt-1 hidden w-full flex-col gap-0.5 text-left text-[11px] leading-4 text-white/80 md:flex">
+                    {plans.slice(0, 2).map((plan, i) => (
+                      <span key={plan.id} className="truncate border-l-2 pl-1" style={{ borderColor: eventColors[i] }}>{plan.title}</span>
+                    ))}
+                    {plans.length > 2 && <span className="truncate pl-1 text-white/55">+{plans.length - 2} more</span>}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
+        <section aria-label="Selected day" className="flex min-w-0 flex-1 flex-col px-2 md:rounded-[24px] md:border md:border-white/10 md:bg-[#18181A]/85 md:p-5 xl:mt-[4.5rem]">
+          <h2 aria-live="polite" className="mb-4 text-lg font-medium text-white md:font-semibold">{dateFormat.format(selectedDate)}</h2>
+          {error && <p className="mb-4 text-sm text-red-300" role="alert">{error}</p>}
+
+          {selectedPlans.length === 0 ? (
+            <div className="flex flex-1 flex-col items-center pt-6 md:items-start md:pt-1">
+              <p className="text-base font-semibold text-white/80">No plans for this day</p>
+              <p className="mt-1 text-center text-[13px] text-white/50 md:hidden">Tap the date again to add a plan</p>
+            </div>
+          ) : (
+            <ul className="flex flex-col gap-3">
+              {selectedPlans.map((plan, i) => (
+                <li key={plan.id} className="flex min-w-0 items-start gap-3 rounded-[20px] border border-white/5 border-l-[6px] bg-[#18181A]/90 p-3 shadow-lg md:flex-wrap md:bg-white/5" style={{ borderLeftColor: eventColors[i % eventColors.length] }}>
+                  <div className="w-12 shrink-0 pt-1 text-[13px] font-bold tabular-nums text-white">{plan.start_time || "--:--"}</div>
+                  <div className="min-w-0 flex-1 break-words pt-0.5">
+                    <h3 className="font-semibold leading-tight text-white">{plan.title}</h3>
+                    {plan.description && <p className="mt-1.5 whitespace-pre-wrap text-[13px] text-white/65">{plan.description}</p>}
+                  </div>
+                  <div className="flex shrink-0 gap-1">
+                    <button type="button" aria-label={"Edit " + plan.title} title="Edit plan" onClick={() => openPlan(plan)} className={clsx(iconButton, "h-8 w-8 bg-white/5")}><Pencil className="h-4 w-4" aria-hidden="true" /></button>
+                    <button type="button" aria-label={"Delete " + plan.title} title="Delete plan" onClick={() => void deletePlan(plan)} disabled={deletingId !== null} className={clsx(iconButton, "h-8 w-8 bg-wine/25 text-red-200 disabled:opacity-40")}><X className="h-4 w-4" aria-hidden="true" /></button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          <button type="button" onClick={() => openPlan()} className={clsx("mb-12 mt-6 flex w-full items-center justify-center gap-2 rounded-2xl border border-white/5 bg-white/10 py-4 font-semibold text-white shadow-md hover:bg-white/20 active:scale-[0.98] md:mb-0 md:bg-wine md:py-3 md:hover:bg-wine-light", focusRing)}>
+            <Plus className="h-5 w-5" aria-hidden="true" /> Add a plan
+          </button>
+        </section>
+      </div>
+
+      {draft && (
+        <CalendarDialog title={draft.id ? "Edit plan" : "New plan"} onClose={() => { if (!saving) setDraft(null); }}>
+          <form onSubmit={savePlan} className="flex min-h-0 flex-col gap-5 overflow-y-auto px-6 pb-10 pt-4 md:pb-6">
+            <p className="text-sm font-medium text-white/65">{dateFormat.format(new Date(draft.date_str + "T00:00:00"))}</p>
+            <label className="flex flex-col gap-2 text-sm font-medium text-white/75">
+              Plan title
+              <input data-dialog-focus type="text" required placeholder="e.g. Dinner Date" className={fieldClass} value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} />
+            </label>
+            <label className="flex flex-col gap-2 text-sm font-medium text-white/75">
+              Time
+              <input type="time" className={clsx(fieldClass, "[color-scheme:dark]")} value={draft.start_time ?? ""} onChange={(event) => setDraft({ ...draft, start_time: event.target.value })} />
+            </label>
+            <label className="flex flex-col gap-2 text-sm font-medium text-white/75">
+              Details / link
+              <textarea rows={3} placeholder="Zoom link, location, or notes..." className={clsx(fieldClass, "resize-y")} value={draft.description ?? ""} onChange={(event) => setDraft({ ...draft, description: event.target.value })} />
+            </label>
+            {saveError && <p className="text-sm text-red-300" role="alert">{saveError}</p>}
+            <button type="submit" disabled={!draft.title.trim() || saving} className={clsx("flex w-full shrink-0 items-center justify-center gap-2 rounded-[20px] bg-wine p-4 font-bold text-white shadow-md hover:bg-wine-light disabled:opacity-50", focusRing)}>
+              {saving && <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />}
+              {saving ? "Saving..." : "Save plan"}
+            </button>
+          </form>
+        </CalendarDialog>
+      )}
+
+      {pickerYear !== null && (
+        <CalendarDialog title="Choose month" onClose={() => setPickerYear(null)} picker>
+          <div className="min-h-0 overflow-y-auto px-6 pb-10 pt-3 md:pb-6">
+            <div className="mb-4 flex items-center justify-between">
+              <button type="button" onClick={() => setPickerYear(pickerYear - 1)} aria-label="Previous year" className={iconButton}><ChevronLeft aria-hidden="true" /></button>
+              <strong aria-live="polite" className="text-xl font-bold">{pickerYear}</strong>
+              <button type="button" onClick={() => setPickerYear(pickerYear + 1)} aria-label="Next year" className={iconButton}><ChevronRight aria-hidden="true" /></button>
+            </div>
+            <div className="grid grid-cols-3 gap-3">
+              {months.map((name, index) => {
+                const current = index === month && pickerYear === year;
+                return (
+                  <button
+                    key={name}
+                    type="button"
+                    aria-label={name}
+                    aria-current={current ? "date" : undefined}
+                    data-dialog-focus={index === month ? "" : undefined}
+                    onClick={() => { showMonth(pickerYear, index); setPickerYear(null); }}
+                    className={clsx("rounded-2xl py-4 font-semibold", focusRing, current ? "bg-wine text-white" : "border border-white/5 bg-[#18181A] text-white/80 hover:bg-white/10")}
+                  >{name.slice(0, 3)}</button>
+                );
+              })}
+            </div>
+          </div>
+        </CalendarDialog>
+      )}
+    </div>
+  );
+}

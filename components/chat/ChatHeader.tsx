@@ -128,13 +128,13 @@ function ChatHeader({
       <Link
         href="/home"
         aria-label="Back"
-        className="flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-full bg-white/5 border border-white/10 text-white shadow-sm active:scale-95"
+        className="flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-full bg-white/5 border border-white/10 text-white shadow-sm active:scale-95 md:hidden"
       >
         <ChevronLeft className="h-7 w-7 mr-0.5" strokeWidth={3} />
       </Link>
 
       <div className="relative shrink-0">
-        <button onClick={onOpenAvatarUpload} className="relative group block rounded-full focus:outline-none active:scale-95">
+        <button onClick={onOpenAvatarUpload} aria-label="Change chat photo" className="relative group block rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold active:scale-95">
           <Avatar initial={partnerInitial} color={partnerColor} size={48} imageUrl={partnerAvatarUrl} />
           <div className="absolute inset-0 bg-black/40 rounded-full opacity-0 group-hover:opacity-100 flex items-center justify-center">
              <ImageIcon className="h-4 w-4 text-white" />

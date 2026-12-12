@@ -19,6 +19,8 @@ const PIN_HASH_KEY  = "pin_lock_hash";
 const PIN_FAILS_KEY = "pin_lock_fails";
 const UNLOCKED_KEY  = "app_unlocked";
 const NOTICE_KEY    = "signin_notice";
+const SETUP_KEY = "setup_complete";
+const RETURNING_DEVICE_KEY = "just_us_returning_device";
 // Which Supabase Auth account the cached profile belongs to. Without this a
 // second account signing in on the same device could read the first user's
 // cached app user id.
@@ -128,7 +130,7 @@ export async function loadProfile(
   if (
     opts.useCache &&
     localStorage.getItem("user_id") &&
-    localStorage.getItem(AUTH_USER_KEY) === session.user.id
+    isCachedAccount(session)
   ) {
     return {
       id: localStorage.getItem("user_id")!,
@@ -141,10 +143,8 @@ export async function loadProfile(
   if (opts.useCache && localStorage.getItem("user_id")) {
     // The cached profile belongs to another (or unverified) Auth account.
     // Never render it; fall through to the server.
-    localStorage.removeItem("user_id");
-    localStorage.removeItem("user_name");
-    localStorage.removeItem("avatar_color");
-    localStorage.removeItem(AUTH_USER_KEY);
+    lockApp();
+    wipePrivateLocalStorage();
   }
 
   const { data, error } = await supabase
@@ -160,8 +160,37 @@ export async function loadProfile(
   return data as AppProfile;
 }
 
-/** Marks onboarding finished on this device. */
-export const markSetupComplete = (): void => localStorage.setItem("setup_complete", "true");
+export function isCachedAccount(session: Session): boolean {
+  return localStorage.getItem(AUTH_USER_KEY) === session.user.id;
+}
+
+export function isReturningDevice(): boolean {
+  return localStorage.getItem(RETURNING_DEVICE_KEY) === "true" || hasCompletedSetupHere();
+}
+
+export function hasCompletedSetupHere(): boolean {
+  return localStorage.getItem(SETUP_KEY) === "true";
+}
+
+export function hasCompletedOnboarding(session: Session): boolean {
+  return session.user.user_metadata?.just_us_onboarded === true ||
+    (isCachedAccount(session) && hasCompletedSetupHere());
+}
+
+export function markSetupComplete(): void {
+  localStorage.setItem(SETUP_KEY, "true");
+  localStorage.setItem(RETURNING_DEVICE_KEY, "true");
+}
+
+/** Account metadata lets the user skip onboarding after signing in on another device. */
+export async function persistOnboarding(currentSession?: Session): Promise<void> {
+  const session = currentSession ?? (await supabase.auth.getSession()).data.session;
+  if (!session || !isCachedAccount(session)) return;
+  markSetupComplete();
+  if (session.user.user_metadata?.just_us_onboarded === true) return;
+  const { error } = await supabase.auth.updateUser({ data: { just_us_onboarded: true } });
+  if (error) console.warn("[auth] could not save onboarding completion:", error.message);
+}
 
 // ─── together_since cache (login screen day counter) ─────────────────────────
 
@@ -188,10 +217,12 @@ export function dayCountSince(iso: string | null): number | null {
 
 /** Removes every per-account key this device cached. Safe to call more than once. */
 export function wipePrivateLocalStorage(): void {
+  // Retain only a device-level hint for the sign-in entry point.
+  if (hasCompletedSetupHere()) localStorage.setItem(RETURNING_DEVICE_KEY, "true");
   [
     PIN_HASH_KEY, PIN_FAILS_KEY,
     "biometric_enabled", "biometric_credential_id",
-    "user_id", "user_name", "avatar_color", AUTH_USER_KEY, "setup_complete", "my_id",
+    "user_id", "user_name", "avatar_color", AUTH_USER_KEY, SETUP_KEY, "my_id",
     "partner_id", "partner_name", "partner_color",
     "my_avatar", "partner_avatar", "fav_media", "chat_wallpaper",
     "just_us_custom_sticker_packs", "just_us_recent_stickers", "just_us_fav_stickers",
@@ -208,6 +239,7 @@ export function wipePrivateLocalStorage(): void {
 /** Signs THIS device out (the partner's device is unaffected) and wipes local state. */
 export async function signOutAndWipe(): Promise<void> {
   lockApp();
+  if (hasCompletedSetupHere()) await persistOnboarding();
   await supabase.auth.signOut({ scope: "local" });
 
   // Wipe the private cache too: Dexie (messages/outbox/uploads), signed media

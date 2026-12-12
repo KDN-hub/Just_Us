@@ -608,7 +608,7 @@ const MessageBubble = memo(function MessageBubble({
           </div>
         )}
         
-        <div className={`flex flex-col ${isMine ? "items-end" : "items-start"} ${actualType === "audio" ? "max-w-[85%] sm:max-w-[72%]" : "max-w-[80%] sm:max-w-[70%]"} min-w-0`}>
+        <div className={`flex flex-col ${isMine ? "items-end" : "items-start"} ${actualType === "audio" ? "max-w-[85%] sm:max-w-[72%]" : "max-w-[80%] sm:max-w-[70%] md:max-w-[34rem]"} min-w-0`}>
           <div className="group relative w-full min-w-0">
             
             {actualType === "image_group" ? (

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { Delete, Fingerprint } from "lucide-react";
 
 interface PinPadProps {
@@ -20,6 +20,7 @@ interface PinPadProps {
   onBiometric?: () => void;
   /** Whether to automatically call onComplete when full length is reached (default true) */
   autoComplete?: boolean;
+  keyboardInput?: boolean;
 }
 
 const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "", "0", "del"] as const;
@@ -33,9 +34,17 @@ export default function PinPad({
   showBiometric = false,
   onBiometric,
   autoComplete = true,
+  keyboardInput = false,
 }: PinPadProps) {
   const [digits, setDigits] = useState<string[]>([]);
   const [shake, setShake] = useState(false);
+  const keypadRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (keyboardInput && window.matchMedia("(min-width: 768px)").matches) {
+      keypadRef.current?.focus();
+    }
+  }, [keyboardInput]);
 
   // Trigger shake + clear when parent signals an error
   useEffect(() => {
@@ -71,7 +80,20 @@ export default function PinPad({
   );
 
   return (
-    <div className="flex flex-col items-center gap-5">
+    <div
+      ref={keypadRef}
+      role={keyboardInput ? "group" : undefined}
+      aria-label={keyboardInput ? label : undefined}
+      tabIndex={keyboardInput ? -1 : undefined}
+      onKeyDown={keyboardInput ? (event) => {
+        if (event.ctrlKey || event.metaKey || event.altKey) return;
+        const key = event.key === "Backspace" ? "del" : /^[0-9]$/.test(event.key) ? event.key : null;
+        if (!key) return;
+        event.preventDefault();
+        if (!event.repeat && !error) handleKey(key);
+      } : undefined}
+      className="flex flex-col items-center gap-5 rounded-xl focus:outline-none"
+    >
       {/* Label */}
       <p className="text-[18px] font-semibold tracking-wide text-white/90">{label}</p>
 

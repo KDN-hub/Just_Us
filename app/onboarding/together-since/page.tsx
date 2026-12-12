@@ -6,20 +6,32 @@ import { Calendar, ChevronRight, ChevronLeft } from "lucide-react";
 import { m } from "framer-motion";
 import MotionProvider from "@/components/MotionProvider";
 import { supabase } from "@/lib/supabase";
-import { CONVERSATION_ID, loadProfile, markSetupComplete } from "@/lib/auth";
+import { CONVERSATION_ID, loadProfile, persistOnboarding } from "@/lib/auth";
 
 export default function TogetherSince() {
   const router = useRouter();
   const [date, setDate] = useState("");
   const [saving, setSaving] = useState(false);
+  const [ready, setReady] = useState(false);
   const [error, setError] = useState("");
 
-  // Must be signed in; if setup is already complete, skip this step
   useEffect(() => {
-    loadProfile({ useCache: true }).then((profile) => {
+    let cancelled = false;
+    (async () => {
+      const profile = await loadProfile({ useCache: true });
+      if (cancelled) return;
       if (!profile) { router.replace("/signin"); return; }
-      if (localStorage.getItem("setup_complete") === "true") router.replace("/chat");
-    });
+
+      const { data } = await supabase.from("conversation").select("together_since").eq("id", CONVERSATION_ID).maybeSingle();
+      if (cancelled) return;
+      if (data?.together_since) {
+        await persistOnboarding();
+        if (!cancelled) router.replace("/chat");
+      } else {
+        setReady(true);
+      }
+    })();
+    return () => { cancelled = true; };
   }, [router]);
 
   async function handleFinish() {
@@ -42,9 +54,11 @@ export default function TogetherSince() {
       return;
     }
 
-    markSetupComplete();
+    await persistOnboarding();
     router.replace("/chat");
   }
+
+  if (!ready) return null;
 
   return (
     <MotionProvider>

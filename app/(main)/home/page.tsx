@@ -51,7 +51,7 @@ export default function HomePage() {
 
   return (
     <div 
-      className="relative flex min-h-full w-full flex-col px-6 pb-28 pt-[max(env(safe-area-inset-top,0px),4.5rem)]"
+      className="relative flex min-h-full w-full flex-col px-6 pb-28 pt-[max(env(safe-area-inset-top,0px),4.5rem)] md:mx-auto md:max-w-2xl md:pb-12 md:pt-10"
     >
       <div>
         <h1 className="text-[32px] font-bold text-white tracking-tight" style={{ fontFamily: "var(--font-fraunces), serif" }}>

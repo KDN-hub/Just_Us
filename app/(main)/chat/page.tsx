@@ -393,11 +393,6 @@ export default function Chat() {
     if (recordingIntervalRef.current) clearInterval(recordingIntervalRef.current);
   };
 
-  useEffect(() => {
-    const setupDone = localStorage.getItem("setup_complete");
-    if (!myId || !setupDone) router.replace("/onboarding/welcome");
-  }, [myId, router]);
-
   // Sorted oldest → newest already (Dexie compound index on [conversation_id+created_at]).
   const messageList = localMessages;
 
@@ -1034,7 +1029,7 @@ export default function Chat() {
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: -8 }}
       transition={{ type: "spring", stiffness: 300, damping: 30 }}
-      className="shell-h mx-auto flex w-full max-w-md flex-col font-sans relative overflow-hidden"
+      className="relative mx-auto flex h-full min-h-0 w-full max-w-md flex-col overflow-hidden font-sans md:max-w-none"
       style={{
         // "default" wallpaper = no paint of its own: the root layout's fixed
         // .gradient-backdrop fills the page behind (correct on wide devices).
@@ -1107,7 +1102,7 @@ export default function Chat() {
       )}
 
       {uploads.length > 0 && (
-        <div className="pointer-events-none fixed inset-x-0 bottom-24 z-[110] flex flex-col items-center gap-2 px-4">
+        <div className="pointer-events-none fixed inset-x-0 bottom-24 z-[110] md:absolute flex flex-col items-center gap-2 px-4">
           {uploads.slice(0, 2).map((upload) => {
             const isFailed = upload.state === "failed";
             return (

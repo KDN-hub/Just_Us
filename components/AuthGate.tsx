@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
-import { hasLocalPin, isUnlocked, loadProfile, lockApp, markSetupComplete, wipePrivateLocalStorage } from "@/lib/auth";
+import { hasCompletedOnboarding, hasLocalPin, isUnlocked, loadProfile, lockApp, markSetupComplete, wipePrivateLocalStorage } from "@/lib/auth";
 import { clearLocalData, ensureLocalDataOwner } from "@/lib/db";
 import { clearPrivateCaches } from "@/lib/pwa";
 import { clearAllUploads } from "@/lib/uploadProgress";
@@ -25,7 +25,7 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
   // tap) renders children on the first frame instead of behind a blank gradient.
   // The full check below still runs on every mount — it just no longer blocks the
   // first paint, and any failure redirects exactly as before.
-  const [ready, setReady] = useState(() => sessionVerified);
+  const [ready, setReady] = useState(() => sessionVerified && isUnlocked());
 
   useEffect(() => {
     let cancelled = false;
@@ -39,8 +39,12 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
       if (cancelled) return;
       if (!profile) { sessionVerified = false; setReady(false); router.replace("/signin"); return; }
 
-      if (!hasLocalPin()) { sessionVerified = false; setReady(false); router.replace("/onboarding/pin-setup"); return; }
-      if (!isUnlocked())  { sessionVerified = false; setReady(false); router.replace("/login"); return; }
+      if (!hasLocalPin() || !isUnlocked() || !hasCompletedOnboarding(session)) {
+        sessionVerified = false;
+        setReady(false);
+        router.replace("/login");
+        return;
+      }
 
       // The Dexie cache is per-person. If this device last belonged to a
       // different app user, wipe it before any chat screen can render.
@@ -59,6 +63,7 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
     // Signed out elsewhere (or refresh token revoked) → back to sign-in
     const { data: sub } = supabase.auth.onAuthStateChange((event) => {
       if (event === "SIGNED_OUT") {
+        cancelled = true;
         sessionVerified = false;
         setReady(false);
         // A session revoked server-side never went through signOutAndWipe.
