@@ -2,6 +2,18 @@
 @tailwind components;
 @tailwind utilities;
 
+@layer utilities {
+  .card-glow {
+    background-image:
+      radial-gradient(ellipse 36% 30% at 91% 103%, rgb(132 0 29 / 0.86), rgb(100 2 25 / 0.55) 34%, transparent 100%),
+      radial-gradient(ellipse 70% 76% at 100% 100%, rgb(79 7 23 / 0.58), rgb(50 9 19 / 0.36) 47%, transparent 100%);
+  }
+}
+
+.card-glow .EmojiPickerReact.epr-dark-theme {
+  background-color: transparent;
+}
+
 :root {
   --bg: #0A0A0A;
   --gradient: radial-gradient(125% 115% at 100% 100%, #c1182d 0%, #a50e21 30%, #5e0813 60%, #200307 82%, #050505 100%);

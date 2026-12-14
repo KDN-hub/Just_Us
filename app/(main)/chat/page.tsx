@@ -1042,7 +1042,7 @@ export default function Chat() {
 
       {incomingCall && (
         <div className="absolute inset-x-0 top-0 z-50 mx-auto max-w-md">
-          <div className="m-3 flex items-center gap-3.5 rounded-[16px] border border-white/10 bg-[#18181A]/90 px-4 py-4 shadow-xl backdrop-blur-md">
+          <div className="card-glow m-3 flex items-center gap-3.5 rounded-[16px] border border-white/10 bg-[#18181A]/90 px-4 py-4 shadow-xl backdrop-blur-md">
             <Avatar initial={partnerInitial} color={partnerColor} size={46} />
             <div className="flex-1">
               <p className="text-[15px] font-semibold text-[var(--cream)]">
@@ -1074,7 +1074,7 @@ export default function Chat() {
         <button
           type="button"
           onClick={() => router.push("/call")}
-          className="mx-3 mt-2 flex shrink-0 items-center gap-3 rounded-2xl border border-white/10 bg-[#18181A]/90 px-4 py-2.5 shadow-lg backdrop-blur-md active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--gold)]"
+          className="card-glow mx-3 mt-2 flex shrink-0 items-center gap-3 rounded-2xl border border-white/10 bg-[#18181A]/90 px-4 py-2.5 shadow-lg backdrop-blur-md active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--gold)]"
         >
           <span className="relative flex h-2.5 w-2.5 shrink-0">
             <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#5BD05F] opacity-75" />
@@ -1216,7 +1216,7 @@ export default function Chat() {
             const latestPinned = pinnedMessages[pinnedMessages.length - 1];
             if (latestPinned) scrollToAndHighlightMessage(latestPinned.id);
           }}
-          className="mx-4 mt-2 px-3.5 py-2 bg-[#18181A]/90 border border-[var(--gold)]/30 rounded-2xl flex items-center justify-between gap-2 cursor-pointer hover:bg-white/5 shadow-lg z-20 shrink-0"
+          className="card-glow mx-4 mt-2 px-3.5 py-2 bg-[#18181A]/90 border border-[var(--gold)]/30 rounded-2xl flex items-center justify-between gap-2 cursor-pointer hover:bg-white/5 shadow-lg z-20 shrink-0"
         >
           <div className="flex items-center gap-2.5 min-w-0">
             <Pin className="w-4 h-4 text-[var(--gold)] shrink-0" />
@@ -1359,7 +1359,7 @@ export default function Chat() {
         {/* Wallpaper Modal */}
         {showWallpaperModal && (
           <m.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 z-[100] bg-black/80 flex items-center justify-center p-4">
-            <m.div initial={{ scale: 0.95 }} animate={{ scale: 1 }} exit={{ scale: 0.95 }} className="bg-[#18181A]/90 backdrop-blur-md w-full max-w-sm rounded-[24px] overflow-hidden border border-white/10 shadow-2xl">
+            <m.div initial={{ scale: 0.95 }} animate={{ scale: 1 }} exit={{ scale: 0.95 }} className="card-glow bg-[#18181A]/90 backdrop-blur-md w-full max-w-sm rounded-[24px] overflow-hidden border border-white/10 shadow-2xl">
               <div className="p-4 border-b border-white/10 flex justify-between items-center bg-white/5">
                 <h3 className="text-[17px] font-semibold text-white">Chat Wallpaper</h3>
                 <button onClick={() => setShowWallpaperModal(false)} className="h-8 w-8 rounded-full bg-white/10 flex items-center justify-center text-white/70 hover:text-white">
@@ -1391,7 +1391,7 @@ export default function Chat() {
         {/* Custom Wallpaper Prompt */}
         {showCustomWallpaperPrompt && (
           <m.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 z-[100] bg-black/80 flex items-center justify-center p-4">
-            <m.div initial={{ scale: 0.95 }} animate={{ scale: 1 }} exit={{ scale: 0.95 }} className="bg-[#18181A]/90 backdrop-blur-md w-full max-w-sm rounded-[24px] overflow-hidden border border-white/10 shadow-2xl p-5">
+            <m.div initial={{ scale: 0.95 }} animate={{ scale: 1 }} exit={{ scale: 0.95 }} className="card-glow bg-[#18181A]/90 backdrop-blur-md w-full max-w-sm rounded-[24px] overflow-hidden border border-white/10 shadow-2xl p-5">
               <h3 className="text-[18px] font-semibold text-white mb-2">Custom Wallpaper</h3>
               <p className="text-[14px] text-white/60 mb-6">Choose an image from your device to set as your chat background.</p>
               <div className="flex gap-3">
@@ -1408,7 +1408,7 @@ export default function Chat() {
         {/* Username Modal */}
         {showUsernameModal && (
           <m.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 z-[100] bg-black/80 flex items-center justify-center p-4">
-            <m.div initial={{ scale: 0.95 }} animate={{ scale: 1 }} exit={{ scale: 0.95 }} className="bg-[#18181A]/90 backdrop-blur-md w-full max-w-sm rounded-[24px] overflow-hidden border border-white/10 shadow-2xl p-5">
+            <m.div initial={{ scale: 0.95 }} animate={{ scale: 1 }} exit={{ scale: 0.95 }} className="card-glow bg-[#18181A]/90 backdrop-blur-md w-full max-w-sm rounded-[24px] overflow-hidden border border-white/10 shadow-2xl p-5">
               <h3 className="text-[18px] font-semibold text-white mb-2">Change Username</h3>
               <p className="text-[14px] text-white/60 mb-4">Set a custom nickname for {partnerDisplay}.</p>
               <input
@@ -1441,7 +1441,7 @@ export default function Chat() {
               </button>
               <h3 className="text-[18px] font-semibold text-white">Media, Links & Docs</h3>
             </div>
-            <div className="flex-1 overflow-y-auto p-2 bg-[#18181A]">
+            <div className="card-glow flex-1 overflow-y-auto p-2 bg-[#18181A]">
               <div className="grid grid-cols-3 gap-1">
                 {timeline.filter(item => item.kind === 'message' && (item.data.type === 'image' || item.data.type === 'video')).map(item => (
                   <div key={item.data.id} className="aspect-square bg-white/5 rounded-md overflow-hidden relative">
@@ -1465,7 +1465,7 @@ export default function Chat() {
         )}
         {showAvatarModal && (
           <m.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-            <m.div initial={{ scale: 0.95 }} animate={{ scale: 1 }} exit={{ scale: 0.95 }} className="bg-[#18181A] border border-white/10 rounded-3xl p-6 w-full max-w-[320px] shadow-2xl flex flex-col items-center">
+            <m.div initial={{ scale: 0.95 }} animate={{ scale: 1 }} exit={{ scale: 0.95 }} className="card-glow bg-[#18181A] border border-white/10 rounded-3xl p-6 w-full max-w-[320px] shadow-2xl flex flex-col items-center">
               <h3 className="text-[20px] font-semibold text-white mb-2 text-center">Change Profile Picture?</h3>
               <p className="text-white/60 text-[14px] text-center mb-6">
                 Would you like to change {partnerDisplay}&apos;s profile picture?

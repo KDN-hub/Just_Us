@@ -249,7 +249,7 @@ export default function Login() {
 
       {!showPinPad ? (
         <div
-          className="relative z-10 flex flex-col items-center gap-6 rounded-t-[36px] border-t border-white/10 bg-[#18181A]/90 px-6 backdrop-blur-2xl pb-[calc(env(safe-area-inset-bottom,0px)+4rem)] pt-10 shadow-[0_-8px_30px_rgba(0,0,0,0.35)] md:col-start-2 md:mx-auto md:my-auto md:w-full md:max-w-[28rem] md:rounded-[28px] md:border md:px-8 md:py-8 md:row-start-1"
+          className="relative z-10 flex flex-col items-center gap-6 card-glow rounded-t-[36px] border-t border-white/10 bg-[#18181A]/90 px-6 backdrop-blur-2xl pb-[calc(env(safe-area-inset-bottom,0px)+4rem)] pt-10 shadow-[0_-8px_30px_rgba(0,0,0,0.35)] md:col-start-2 md:mx-auto md:my-auto md:w-full md:max-w-[28rem] md:rounded-[28px] md:border md:px-8 md:py-8 md:row-start-1"
         >
           <div className="flex h-[72px] w-[72px] items-center justify-center rounded-2xl">
             <Lock className="h-[60px] w-[60px] text-[var(--gold)]" strokeWidth={2} />
@@ -280,7 +280,7 @@ export default function Login() {
         </div>
       ) : (
         <div
-          className="relative z-10 flex flex-col items-center gap-5 rounded-t-[36px] border-t border-white/10 bg-[#18181A]/90 px-6 backdrop-blur-2xl pb-[calc(env(safe-area-inset-bottom,0px)+6rem)] pt-8 shadow-[0_-8px_30px_rgba(0,0,0,0.35)] md:col-start-2 md:mx-auto md:my-auto md:w-full md:max-w-[28rem] md:rounded-[28px] md:border md:px-8 md:py-8 md:row-start-1"
+          className="relative z-10 flex flex-col items-center gap-5 card-glow rounded-t-[36px] border-t border-white/10 bg-[#18181A]/90 px-6 backdrop-blur-2xl pb-[calc(env(safe-area-inset-bottom,0px)+6rem)] pt-8 shadow-[0_-8px_30px_rgba(0,0,0,0.35)] md:col-start-2 md:mx-auto md:my-auto md:w-full md:max-w-[28rem] md:rounded-[28px] md:border md:px-8 md:py-8 md:row-start-1"
         >
           {/* Avatar */}
           <div

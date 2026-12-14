@@ -2,10 +2,12 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ChevronRight, ChevronLeft } from "lucide-react";
+import { ChevronRight, ChevronLeft, Eye, EyeOff } from "lucide-react";
 import AuthBackdrop from "@/components/AuthBackdrop";
 import { supabase } from "@/lib/supabase";
 import { hasCompletedOnboarding, hasLocalPin, isCachedAccount, isReturningDevice, lockApp, loadProfile, takeSignInNotice, wipePrivateLocalStorage } from "@/lib/auth";
+
+const signInInputClass = "w-full rounded-2xl border border-[#3A342E] bg-[#1E1B18] px-4 py-3.5 text-[16px] text-[#F5F0E8] outline-none placeholder:text-[#8A8177] focus:border-[var(--wine)] focus:ring-1 focus:ring-[var(--wine)] autofill:shadow-[inset_0_0_0_1000px_#1E1B18] autofill:[-webkit-text-fill-color:#F5F0E8]";
 
 /**
  * One-time-per-device sign-in. This creates the real Supabase session that the
@@ -15,6 +17,7 @@ export default function SignIn() {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -99,7 +102,7 @@ export default function SignIn() {
         <form
           noValidate
           onSubmit={(event) => { event.preventDefault(); void handleSignIn(); }}
-          className="relative flex flex-col gap-3.5 rounded-t-[36px] bg-[#26221E] px-6 pb-[calc(env(safe-area-inset-bottom,0px)+6rem)] pt-9 shadow-[0_-8px_30px_rgba(0,0,0,0.35)] md:rounded-[28px] md:border md:border-white/10 md:bg-[#18181A]/90 md:p-7 md:shadow-2xl"
+          className="relative flex flex-col gap-3.5 card-glow rounded-t-[36px] bg-[#26221E] px-6 pb-[calc(env(safe-area-inset-bottom,0px)+6rem)] pt-9 shadow-[0_-8px_30px_rgba(0,0,0,0.35)] md:rounded-[28px] md:border md:border-white/10 md:bg-[#18181A]/90 md:p-7 md:shadow-2xl"
         >
           {notice && <p role="status" className="text-[12px] text-[#C9A66B]">{notice}</p>}
 
@@ -112,18 +115,29 @@ export default function SignIn() {
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             placeholder="Email"
-            className="w-full rounded-2xl border border-[#3A342E] bg-[#1E1B18] px-4 py-3.5 text-[16px] text-[#F5F0E8] outline-none placeholder:text-[#8A8177] focus:border-[var(--wine)] focus:ring-1 focus:ring-[var(--wine)]"
+            className={signInInputClass}
           />
           <label htmlFor="signin-password" className="sr-only md:not-sr-only md:mt-1 md:-mb-2 md:text-sm md:font-medium md:text-cream">Password</label>
-          <input
-            id="signin-password"
-            type="password"
-            autoComplete="current-password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder="Password"
-            className="w-full rounded-2xl border border-[#3A342E] bg-[#1E1B18] px-4 py-3.5 text-[16px] text-[#F5F0E8] outline-none placeholder:text-[#8A8177] focus:border-[var(--wine)] focus:ring-1 focus:ring-[var(--wine)]"
-          />
+          <div className="relative">
+            <input
+              id="signin-password"
+              type={showPassword ? "text" : "password"}
+              autoComplete="current-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Password"
+              className={`${signInInputClass} pr-14 [&::-ms-reveal]:hidden`}
+            />
+            <button
+              type="button"
+              aria-label={showPassword ? "Hide password" : "Show password"}
+              aria-controls="signin-password"
+              onClick={() => setShowPassword((visible) => !visible)}
+              className="absolute right-1 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-xl text-cream/70 hover:text-cream focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold"
+            >
+              {showPassword ? <EyeOff aria-hidden="true" size={20} /> : <Eye aria-hidden="true" size={20} />}
+            </button>
+          </div>
 
           {error && <p role="alert" className="text-[12px] text-red-400">{error}</p>}
 
@@ -144,9 +158,9 @@ export default function SignIn() {
               <span className="text-[17px] font-semibold tracking-wide">
                 {busy ? "Signing in…" : "Sign in"}
               </span>
-              <div aria-hidden="true" className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--wine)] shadow-[0_4px_12px_rgba(188,21,41,0.35)] group-hover:translate-x-1 md:h-auto md:w-auto md:bg-transparent md:shadow-none">
-                <ChevronRight className="h-5 w-5 stroke-[3] text-white ml-[2px]" />
-              </div>
+              <span aria-hidden="true" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white text-wine shadow-[0_4px_12px_rgba(188,21,41,0.35)] group-hover:translate-x-1 md:h-8 md:w-8 md:shadow-none">
+                <ChevronRight className="ml-[2px] h-5 w-5 stroke-[3]" />
+              </span>
             </button>
           </div>
         </form>

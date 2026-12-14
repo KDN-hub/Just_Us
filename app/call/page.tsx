@@ -521,7 +521,7 @@ function CallScreen() {
 
       {/* ── Controls ─────────────────────────────────────────────────────── */}
       {!isIncoming && !isTerminal && (
-        <div role="group" aria-label="Call controls" className="flex shrink-0 items-center justify-center gap-3 py-4 pb-[max(env(safe-area-inset-bottom,0px),1.25rem)] sm:gap-4 md:mx-auto md:w-fit md:rounded-[24px] md:border md:border-white/10 md:bg-[#18181A]/95 md:px-4 md:py-3 md:shadow-xl">
+        <div role="group" aria-label="Call controls" className="md:card-glow flex shrink-0 items-center justify-center gap-3 py-4 pb-[max(env(safe-area-inset-bottom,0px),1.25rem)] sm:gap-4 md:mx-auto md:w-fit md:rounded-[24px] md:border md:border-white/10 md:bg-[#18181A]/95 md:px-4 md:py-3 md:shadow-xl">
           <RoundButton
             onClick={() => callEngine.toggleMute()}
             pressed={sa.muted}
@@ -608,7 +608,7 @@ function CallScreen() {
             <m.div
               initial={{ y: 24 }} animate={{ y: 0 }} exit={{ y: 24 }}
               onClick={(e) => e.stopPropagation()}
-              className="mx-auto w-full max-w-sm rounded-2xl border border-white/10 bg-[#18181A] p-4"
+              className="card-glow mx-auto w-full max-w-sm rounded-2xl border border-white/10 bg-[#18181A] p-4"
             >
               <p className="mb-3 text-[14px] font-semibold text-white">Audio output</p>
               {audioOutputs.length === 0 && (
@@ -660,7 +660,7 @@ function CallScreen() {
         {isTerminal && (
           <m.div
             initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-            className="absolute inset-0 z-50 flex flex-col items-center justify-center gap-4 bg-[#0F0D0B]/[0.97] px-8 text-center md:inset-5 md:rounded-[28px] md:border md:border-white/10 lg:inset-6"
+            className="card-glow absolute inset-0 z-50 flex flex-col items-center justify-center gap-4 bg-[#0F0D0B]/[0.97] px-8 text-center md:inset-5 md:rounded-[28px] md:border md:border-white/10 lg:inset-6"
           >
             <div className="rounded-full bg-white/5 p-6 ring-1 ring-white/10">
               {state === "failed" ? (

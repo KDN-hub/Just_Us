@@ -2,10 +2,14 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent, ReactNode } from "react";
+import Link from "next/link";
 import { motion, useDragControls } from "framer-motion";
 import { ChevronLeft, ChevronRight, Clock, Loader2, Pencil, Plus, X } from "lucide-react";
 import clsx from "clsx";
 import { supabase } from "@/lib/supabase";
+import { dateKey } from "@/lib/calendar";
+import { getCalendarMemories } from "@/lib/memories";
+import type { MemoryOccurrence } from "@/lib/memoryAnniversaries";
 
 type CalendarEvent = {
   id: string;
@@ -27,10 +31,6 @@ const iconButton = clsx("flex h-10 w-10 shrink-0 items-center justify-center rou
 const fieldClass = "w-full rounded-2xl border border-white/10 bg-[#18181A] p-4 text-base text-white outline-none placeholder:text-white/30 focus:border-gold";
 
 let eventsCache: { userId: string | null; data: EventsByDate } | null = null;
-
-function dateKey(date: Date) {
-  return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, "0"), String(date.getDate()).padStart(2, "0")].join("-");
-}
 
 function sortPlans(plans: CalendarEvent[]) {
   return plans.sort((a, b) => (a.start_time || "").localeCompare(b.start_time || "") || a.title.localeCompare(b.title));
@@ -75,7 +75,7 @@ function CalendarDialog({ title, onClose, children, picker = false }: {
         dragConstraints={{ top: 0, bottom: 0 }}
         dragElastic={0.25}
         onDragEnd={(_, info) => { if (info.offset.y > 100 || info.velocity.y > 500) onClose(); }}
-        className="flex h-full max-h-[90dvh] flex-col overflow-hidden rounded-t-[36px] border border-white/10 bg-card shadow-2xl md:h-auto md:rounded-[28px]"
+        className="card-glow flex h-full max-h-[90dvh] flex-col overflow-hidden rounded-t-[36px] border border-white/10 bg-card shadow-2xl md:h-auto md:rounded-[28px]"
       >
         <div onPointerDown={(event) => drag.start(event)} className="flex h-8 shrink-0 touch-none items-center justify-center md:hidden" aria-hidden="true">
           <div className="h-1.5 w-12 rounded-full bg-white/20" />
@@ -96,6 +96,8 @@ function CalendarDialog({ title, onClose, children, picker = false }: {
 export default function CalendarPage() {
   const [selectedDate, setSelectedDate] = useState(() => new Date());
   const [events, setEvents] = useState<EventsByDate>({});
+  const [memoriesByDate, setMemoriesByDate] = useState<Record<string, MemoryOccurrence[]>>({});
+  const [memoryError, setMemoryError] = useState(false);
   const [draft, setDraft] = useState<PlanDraft | null>(null);
   const [pickerYear, setPickerYear] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
@@ -111,7 +113,24 @@ export default function CalendarPage() {
   const selectedKey = dateKey(selectedDate);
   const todayKey = dateKey(new Date());
   const selectedPlans = events[selectedKey] ?? [];
+  const selectedMemories = memoriesByDate[selectedKey] ?? [];
   const firstDay = (new Date(year, month, 1).getDay() + 6) % 7;
+
+  useEffect(() => {
+    let active = true;
+    setMemoryError(false);
+    const first = dateKey(new Date(year, month, 1));
+    const last = dateKey(new Date(year, month + 1, 0));
+    void getCalendarMemories(first, last).then((memories) => {
+      if (!active) return;
+      const byDate: Record<string, MemoryOccurrence[]> = {};
+      for (const memory of memories) (byDate[memory.occurs_on] ??= []).push(memory);
+      setMemoriesByDate(byDate);
+    }).catch(() => {
+      if (active) setMemoryError(true);
+    });
+    return () => { active = false; };
+  }, [year, month]);
 
   useEffect(() => {
     const userId = localStorage.getItem("user_id");
@@ -240,15 +259,16 @@ export default function CalendarPage() {
           <div className="mb-3 grid grid-cols-7 text-center text-[14px] font-bold uppercase tracking-widest text-white/50 md:tracking-normal" aria-hidden="true">
             {["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"].map((day) => <span key={day}>{day}</span>)}
           </div>
-          <div className="grid grid-cols-7 gap-px overflow-hidden rounded-[24px] border border-white/10 bg-white/10 shadow-2xl">
+          <div className="card-glow grid grid-cols-7 gap-px overflow-hidden rounded-[24px] border border-white/10 bg-[#18181A] shadow-2xl">
             {Array.from({ length: 42 }, (_, index) => {
               const date = new Date(year, month, index - firstDay + 1);
               const key = dateKey(date);
               const day = date.getDate();
               const plans = events[key] ?? [];
+              const memories = memoriesByDate[key] ?? [];
               const isSelected = key === selectedKey;
               const isToday = key === todayKey;
-              const base = "relative flex w-full min-w-0 flex-col items-center justify-start bg-[#18181A] text-[17px] font-medium aspect-[0.75] md:aspect-auto md:min-h-[4.75rem] md:items-start";
+              const base = "relative flex w-full min-w-0 flex-col items-center justify-start bg-white/[0.025] text-[17px] font-medium aspect-[0.75] md:aspect-auto md:min-h-[4.75rem] md:items-start";
               if (date.getMonth() !== month) return <div key={key} className={clsx(base, "pt-3 text-white/20 md:px-3")} aria-hidden="true">{day}</div>;
 
               return (
@@ -256,7 +276,7 @@ export default function CalendarPage() {
                   type="button"
                   key={key}
                   ref={isSelected ? selectedButton : undefined}
-                  aria-label={dateLabel.format(date) + (plans.length ? ", " + plans.length + (plans.length === 1 ? " plan" : " plans") : "")}
+                  aria-label={dateLabel.format(date) + (plans.length ? ", " + plans.length + (plans.length === 1 ? " plan" : " plans") : "") + (memories.length ? `, ${memories.length} ${memories.length === 1 ? "memory" : "memories"}` : "")}
                   aria-current={isToday ? "date" : undefined}
                   aria-pressed={isSelected}
                   tabIndex={isSelected ? 0 : -1}
@@ -268,10 +288,12 @@ export default function CalendarPage() {
                   <span className={clsx("flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full md:h-7 md:w-7 md:text-sm",
                     isToday ? "bg-wine font-bold text-white shadow-md" : isSelected ? "bg-white/20 text-white" : "text-white/90")}>{day}</span>
                   <span aria-hidden="true" className="absolute bottom-3 flex w-full flex-wrap justify-center gap-1 px-1 md:hidden">
+                    {memories.length > 0 && <span className="h-[5px] w-[5px] rounded-sm bg-gold" />}
                     {plans.slice(0, 3).map((plan, i) => <span key={plan.id} style={{ backgroundColor: eventColors[i] }} className="h-[5px] w-[5px] rounded-full" />)}
                     {plans.length > 3 && <span className="h-[5px] w-[5px] rounded-full bg-white/50" />}
                   </span>
                   <span aria-hidden="true" className="mt-1 hidden w-full flex-col gap-0.5 text-left text-[11px] leading-4 text-white/80 md:flex">
+                    {memories.length > 0 && <span className="truncate border-l-2 border-gold pl-1 text-gold">{memories.length === 1 ? memories[0].title : `${memories.length} memories`}</span>}
                     {plans.slice(0, 2).map((plan, i) => (
                       <span key={plan.id} className="truncate border-l-2 pl-1" style={{ borderColor: eventColors[i] }}>{plan.title}</span>
                     ))}
@@ -283,9 +305,25 @@ export default function CalendarPage() {
           </div>
         </section>
 
-        <section aria-label="Selected day" className="flex min-w-0 flex-1 flex-col px-2 md:rounded-[24px] md:border md:border-white/10 md:bg-[#18181A]/85 md:p-5 xl:mt-[4.5rem]">
+        <section aria-label="Selected day" className="md:card-glow flex min-w-0 flex-1 flex-col px-2 md:rounded-[24px] md:border md:border-white/10 md:bg-[#18181A]/85 md:p-5 xl:mt-[4.5rem]">
           <h2 aria-live="polite" className="mb-4 text-lg font-medium text-white md:font-semibold">{dateFormat.format(selectedDate)}</h2>
           {error && <p className="mb-4 text-sm text-red-300" role="alert">{error}</p>}
+          {memoryError && <p className="mb-4 text-sm text-red-300" role="alert">Couldn’t load this month’s memories.</p>}
+          {selectedMemories.length > 0 && (
+            <ul className="mb-4 flex flex-col gap-3" aria-label="Memories for this day">
+              {selectedMemories.map((memory) => (
+                <li key={memory.id}>
+                  <Link href={`/memories/${memory.id}`} className={clsx("card-glow flex items-center gap-3 rounded-[20px] border border-white/10 border-l-[6px] border-l-gold bg-[#18181A]/90 p-3 shadow-lg hover:bg-white/10", focusRing)}>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-semibold text-gold">{memory.is_anniversary ? "Anniversary" : "Memory"}</p>
+                      <p className="break-words font-semibold text-white">{memory.title}</p>
+                    </div>
+                    <ChevronRight className="h-5 w-5 shrink-0" aria-hidden="true" />
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
 
           {selectedPlans.length === 0 ? (
             <div className="flex flex-1 flex-col items-center pt-6 md:items-start md:pt-1">
@@ -295,7 +333,7 @@ export default function CalendarPage() {
           ) : (
             <ul className="flex flex-col gap-3">
               {selectedPlans.map((plan, i) => (
-                <li key={plan.id} className="flex min-w-0 items-start gap-3 rounded-[20px] border border-white/5 border-l-[6px] bg-[#18181A]/90 p-3 shadow-lg md:flex-wrap md:bg-white/5" style={{ borderLeftColor: eventColors[i % eventColors.length] }}>
+                <li key={plan.id} className="card-glow flex min-w-0 items-start gap-3 rounded-[20px] border border-white/5 border-l-[6px] bg-[#18181A]/90 p-3 shadow-lg md:flex-wrap md:bg-white/5" style={{ borderLeftColor: eventColors[i % eventColors.length] }}>
                   <div className="w-12 shrink-0 pt-1 text-[13px] font-bold tabular-nums text-white">{plan.start_time || "--:--"}</div>
                   <div className="min-w-0 flex-1 break-words pt-0.5">
                     <h3 className="font-semibold leading-tight text-white">{plan.title}</h3>

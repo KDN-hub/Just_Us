@@ -967,7 +967,7 @@ export default function MediaComposer({
               initial={{ scale: 0.95 }}
               animate={{ scale: 1 }}
               exit={{ scale: 0.95 }}
-              className="w-full max-w-xs bg-[#18181A] border border-white/10 rounded-2xl p-5 shadow-2xl text-center"
+              className="card-glow w-full max-w-xs bg-[#18181A] border border-white/10 rounded-2xl p-5 shadow-2xl text-center"
             >
               <h3 className="text-white text-[17px] font-bold mb-1">Discard edits?</h3>
               <p className="text-white/60 text-[13px] mb-5">

@@ -234,7 +234,7 @@ export default function Settings() {
 
           <button
             onClick={() => { setDone(false); handleSecureAction("pin"); }}
-            className="flex items-center gap-4 rounded-2xl border border-white/10 bg-[#18181A]/90 px-5 py-4 text-left active:scale-[0.98] active:border-white/20 md:hover:border-white/20 backdrop-blur-md shadow-lg"
+            className="card-glow flex items-center gap-4 rounded-2xl border border-white/10 bg-[#18181A]/90 px-5 py-4 text-left active:scale-[0.98] active:border-white/20 md:hover:border-white/20 backdrop-blur-md shadow-lg"
           >
             <KeyRound className="h-5 w-5 text-[var(--gold)]" strokeWidth={2} />
             <div>
@@ -243,7 +243,7 @@ export default function Settings() {
             </div>
           </button>
 
-          <button onClick={() => handleSecureAction("wallpaper")} className="flex items-center gap-4 rounded-2xl border border-white/10 bg-[#18181A]/90 px-5 py-4 text-left active:scale-[0.98] active:border-white/20 md:hover:border-white/20 backdrop-blur-md shadow-lg">
+          <button onClick={() => handleSecureAction("wallpaper")} className="card-glow flex items-center gap-4 rounded-2xl border border-white/10 bg-[#18181A]/90 px-5 py-4 text-left active:scale-[0.98] active:border-white/20 md:hover:border-white/20 backdrop-blur-md shadow-lg">
             <Image className="h-5 w-5 text-[#34B7F1]" strokeWidth={2} />
             <div>
               <p className="text-[15px] font-medium text-[var(--cream)] tracking-wide">Chat Wallpaper</p>
@@ -255,7 +255,7 @@ export default function Settings() {
             <button
               onClick={handleToggleBiometrics}
               disabled={bioLoading}
-              className="flex items-center justify-between rounded-2xl border border-white/10 bg-[#18181A]/90 px-5 py-4 text-left active:scale-[0.98] active:border-white/20 md:hover:border-white/20 disabled:opacity-70 backdrop-blur-md shadow-lg"
+              className="card-glow flex items-center justify-between rounded-2xl border border-white/10 bg-[#18181A]/90 px-5 py-4 text-left active:scale-[0.98] active:border-white/20 md:hover:border-white/20 disabled:opacity-70 backdrop-blur-md shadow-lg"
             >
               <div className="flex items-center gap-4">
                 <Fingerprint
@@ -288,14 +288,14 @@ export default function Settings() {
           )}
 
           {bioMsg && (
-            <p className="rounded-2xl bg-[#18181A]/90 backdrop-blur-md border border-white/10 px-4 py-3 text-[13px] text-[var(--gold)]">
+            <p className="card-glow rounded-2xl bg-[#18181A]/90 backdrop-blur-md border border-white/10 px-4 py-3 text-[13px] text-[var(--gold)]">
               {bioMsg}
             </p>
           )}
 
           <button
             onClick={() => handleSecureAction("signout")}
-            className="flex items-center gap-4 rounded-2xl border border-white/10 bg-[#18181A]/90 px-5 py-4 text-left active:scale-[0.98] active:border-white/20 md:hover:border-white/20 mt-2 backdrop-blur-md shadow-lg"
+            className="card-glow flex items-center gap-4 rounded-2xl border border-white/10 bg-[#18181A]/90 px-5 py-4 text-left active:scale-[0.98] active:border-white/20 md:hover:border-white/20 mt-2 backdrop-blur-md shadow-lg"
           >
             <LogOut className="h-5 w-5 text-[#FF3B30]" strokeWidth={2} />
             <div>
@@ -341,7 +341,7 @@ export default function Settings() {
               initial={{ scale: 0.95, opacity: 0, y: 10 }}
               animate={{ scale: 1, opacity: 1, y: 0 }}
               exit={{ scale: 0.95, opacity: 0, y: 10 }}
-              className="relative w-full max-w-sm rounded-[28px] border border-white/10 bg-[#18181A]/95 p-6 shadow-2xl backdrop-blur-xl"
+              className="card-glow relative w-full max-w-sm rounded-[28px] border border-white/10 bg-[#18181A]/95 p-6 shadow-2xl backdrop-blur-xl"
             >
               <button
                 onClick={() => setShowSignOutModal(false)}

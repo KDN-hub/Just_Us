@@ -403,7 +403,7 @@ export default function MediaViewer({
         {/* Error Screen */}
         {hasError && (
           <div
-            className="flex flex-col items-center justify-center text-center p-6 bg-[#18181A]/90 border border-white/10 rounded-2xl max-w-sm z-30 mx-4 shadow-2xl"
+            className="card-glow flex flex-col items-center justify-center text-center p-6 bg-[#18181A]/90 border border-white/10 rounded-2xl max-w-sm z-30 mx-4 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <AlertCircle className="w-10 h-10 text-red-400 mb-3" />
@@ -578,7 +578,7 @@ export default function MediaViewer({
             showControls ? "opacity-100" : "opacity-0"
           }`}
         >
-          <div className="bg-[#18181A]/90 backdrop-blur-md text-white text-[14px] px-5 py-2.5 rounded-2xl max-w-lg text-center border border-white/10 shadow-2xl pointer-events-auto leading-relaxed max-h-28 overflow-y-auto">
+          <div className="card-glow bg-[#18181A]/90 backdrop-blur-md text-white text-[14px] px-5 py-2.5 rounded-2xl max-w-lg text-center border border-white/10 shadow-2xl pointer-events-auto leading-relaxed max-h-28 overflow-y-auto">
             {currentItem.caption}
           </div>
         </div>

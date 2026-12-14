@@ -1,6 +1,6 @@
 "use client";
 
-import { Calendar, Heart, MessageCircle } from "lucide-react";
+import { Calendar, MessageCircle } from "lucide-react";
 import { useState, useEffect, useRef, ReactNode } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -140,12 +140,9 @@ function MainWorkspace({ children }: { children: ReactNode }) {
       onTouchMove={onTouchMove}
       onTouchEnd={onTouchEnd}
     >
-      <nav aria-label="Main navigation" className="hidden min-h-0 flex-col overflow-y-auto rounded-[28px] border border-white/10 bg-[#18181A]/90 px-2 py-4 shadow-xl md:flex lg:px-4 lg:py-5">
-        <Link href="/home" aria-label="Just Us home" className="mb-5 flex min-h-12 items-center justify-center gap-3 rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold lg:mb-8 lg:justify-start lg:px-3">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-wine text-cream">
-            <Heart className="h-5 w-5 fill-current" aria-hidden="true" />
-          </span>
-          <span className="hidden font-notch text-xl font-bold text-cream lg:block">Just Us</span>
+      <nav aria-label="Main navigation" className="card-glow hidden min-h-0 flex-col overflow-y-auto rounded-[28px] border border-white/10 bg-[#18181A]/90 px-2 py-4 shadow-xl md:flex lg:px-4 lg:py-5">
+        <Link href="/home" aria-label="Just Us home" className="mb-5 flex min-h-12 items-center justify-center rounded-xl font-notch text-sm font-bold text-cream focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold lg:mb-8 lg:justify-start lg:px-3 lg:text-xl">
+          Just Us
         </Link>
         <div className="flex flex-col gap-2">
           {workspaceLinks.map(({ label, href, icon: Icon }) => {
@@ -172,7 +169,7 @@ function MainWorkspace({ children }: { children: ReactNode }) {
       {/* Floating Bottom Nav Bar — fixed to the viewport (not the shell) so it
           stays visible even if the page underneath ever scrolls. */}
       {!isChat && <nav aria-label="Main navigation" className="md:hidden fixed bottom-[max(env(safe-area-inset-bottom,0px),2.5rem)] left-0 right-0 z-50 mx-auto flex w-full max-w-md justify-center px-5 pointer-events-none">
-        <div className="flex w-full items-center justify-between rounded-full border border-white/10 bg-[#18181A]/90 p-3 px-4 shadow-[0_10px_40px_rgba(0,0,0,0.4)] backdrop-blur-xl pointer-events-auto">
+        <div className="card-glow flex w-full items-center justify-between rounded-full border border-white/10 bg-[#18181A]/90 p-3 px-4 shadow-[0_10px_40px_rgba(0,0,0,0.4)] backdrop-blur-xl pointer-events-auto">
           {navItems.map(({ label, href }) => {
             const isActive = activeHref === href;
             const name = href === "/home" ? partnerName : label;

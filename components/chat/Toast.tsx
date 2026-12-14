@@ -26,7 +26,7 @@ export default function Toast({ toasts, onDismiss }: ToastProps) {
             exit={{ opacity: 0, y: -15, scale: 0.9 }}
             transition={{ type: "spring", stiffness: 400, damping: 25 }}
             onClick={() => onDismiss(toast.id)}
-            className="pointer-events-auto flex items-center gap-2.5 px-4 py-2.5 rounded-full bg-[#1C1C1E]/95 text-white text-[13px] font-medium shadow-2xl border border-white/15 backdrop-blur-xl"
+            className="card-glow pointer-events-auto flex items-center gap-2.5 px-4 py-2.5 rounded-full bg-[#1C1C1E]/95 text-white text-[13px] font-medium shadow-2xl border border-white/15 backdrop-blur-xl"
           >
             {toast.type === "error" ? (
               <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />

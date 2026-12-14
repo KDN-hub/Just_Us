@@ -524,7 +524,7 @@ const MessageBubble = memo(function MessageBubble({
             animate={{ scale: 1, y: 0 }} 
             exit={{ scale: 0.9, y: 20 }} 
             transition={{ type: "spring", damping: 25, stiffness: 300 }} 
-            className="w-full max-w-sm rounded-2xl overflow-hidden shadow-2xl border border-white/10" 
+            className="card-glow w-full max-w-sm overflow-hidden rounded-2xl border border-white/10 bg-[#18181A] shadow-2xl"
             onClick={e => e.stopPropagation()}
           >
             <EmojiPicker 
@@ -879,7 +879,7 @@ const MessageBubble = memo(function MessageBubble({
                   initial={{ opacity: 0, scale: 0.8, y: menuPlacement === 'top' ? 10 : -10 }}
                   animate={{ opacity: 1, scale: 1, y: 0 }}
                   exit={{ opacity: 0, scale: 0.8, y: menuPlacement === 'top' ? 10 : -10 }}
-                  className="flex flex-col bg-[#121212] rounded-2xl shadow-[0_10px_40px_rgba(0,0,0,0.6)] border-[#2C2C2E] overflow-hidden py-1 divide-y divide-[#2C2C2E] max-h-[52vh] overflow-y-auto"
+                  className="card-glow flex flex-col bg-[#121212] rounded-2xl shadow-[0_10px_40px_rgba(0,0,0,0.6)] border-[#2C2C2E] overflow-hidden py-1 divide-y divide-[#2C2C2E] max-h-[52vh] overflow-y-auto"
                 >
                   {/* Actions for regular messages */}
                   {!isActuallyDeleted && (

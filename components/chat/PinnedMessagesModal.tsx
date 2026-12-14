@@ -35,7 +35,7 @@ export default function PinnedMessagesModal({
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.95, y: 15 }}
         transition={{ type: "spring", stiffness: 350, damping: 25 }}
-        className="bg-[#18181A] border border-white/10 rounded-[28px] w-full max-w-sm max-h-[80vh] shadow-2xl flex flex-col overflow-hidden"
+        className="card-glow bg-[#18181A] border border-white/10 rounded-[28px] w-full max-w-sm max-h-[80vh] shadow-2xl flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="p-4 border-b border-white/10 flex items-center justify-between bg-white/5">

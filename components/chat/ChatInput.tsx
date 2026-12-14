@@ -74,7 +74,7 @@ export default function ChatInput({
     <>
       <div className="relative z-10 flex shrink-0 items-center gap-2 bg-transparent px-5 pt-3 pb-[max(env(safe-area-inset-bottom),1.5rem)] md:border-t md:border-white/10 md:bg-[#18181A]/80 md:px-6 md:pb-4">
         {showEmojiPicker && (
-          <div className="absolute bottom-[100%] left-5 mb-2 z-50 flex flex-col bg-[#18181A]/95 backdrop-blur-2xl rounded-[24px] overflow-hidden border border-white/10 shadow-2xl w-[min(320px,calc(100vw-2.5rem))] sm:w-[350px] animate-in slide-in-from-bottom-2">
+          <div className="card-glow absolute bottom-[100%] left-5 mb-2 z-50 flex flex-col bg-[#18181A]/95 backdrop-blur-2xl rounded-[24px] overflow-hidden border border-white/10 shadow-2xl w-[min(320px,calc(100vw-2.5rem))] sm:w-[350px] animate-in slide-in-from-bottom-2">
             <div className="flex border-b border-white/10 bg-black/20">
               <button onClick={() => setPickerTab('emoji')} className={`flex-1 py-2 text-[13px] font-medium ${pickerTab === 'emoji' ? 'text-white border-b-2 border-white' : 'text-white/50 hover:text-white/80'}`}>Emojis</button>
               <button onClick={() => setPickerTab('sticker')} className={`flex-1 py-2 text-[13px] font-medium ${pickerTab === 'sticker' ? 'text-white border-b-2 border-white' : 'text-white/50 hover:text-white/80'}`}>Stickers</button>
@@ -189,7 +189,7 @@ export default function ChatInput({
                       initial={{ opacity: 0, scale: 0.9, y: 10 }}
                       animate={{ opacity: 1, scale: 1, y: 0 }}
                       exit={{ opacity: 0, scale: 0.9, y: 10 }}
-                      className="absolute bottom-12 right-0 z-50 grid w-[min(290px,calc(100vw-5rem))] grid-cols-4 gap-1 p-2 sm:gap-2 sm:p-3 bg-[#18181A]/95 backdrop-blur-2xl rounded-2xl border border-white/10 shadow-[0_10px_40px_rgba(0,0,0,0.5)] origin-bottom-right"
+                      className="card-glow absolute bottom-12 right-0 z-50 grid w-[min(290px,calc(100vw-5rem))] grid-cols-4 gap-1 p-2 sm:gap-2 sm:p-3 bg-[#18181A]/95 backdrop-blur-2xl rounded-2xl border border-white/10 shadow-[0_10px_40px_rgba(0,0,0,0.5)] origin-bottom-right"
                     >
                       <button onClick={() => { fileInputRef.current?.setAttribute('accept', 'image/*,video/*'); fileInputRef.current?.click(); setShowAttachmentMenu(false); }} className="flex flex-col items-center gap-1.5 p-2 rounded-xl hover:bg-white/5 group">
                         <div className="w-11 h-11 rounded-full bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-blue-400 group-hover:scale-110 group-active:scale-95"><ImageIcon className="w-5 h-5" /></div>

@@ -107,7 +107,7 @@ export default function StickerPicker({
     favoriteStickers.some((f) => f.url === stk.url || (f.id && stk.id && f.id === stk.id));
 
   return (
-    <div className="flex flex-col h-[360px] bg-[#18181A]/95 text-white select-none">
+    <div className="flex flex-col h-[360px] text-white select-none">
       {/* Search Header */}
       <div className="px-3 pt-2.5 pb-2 border-b border-white/10 flex items-center gap-2">
         <div className="flex-1 flex items-center gap-2 bg-black/40 border border-white/10 rounded-full px-3 py-1.5">

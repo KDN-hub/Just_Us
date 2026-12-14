@@ -32,7 +32,7 @@ export default function DeleteMessageModal({
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.95, y: 10 }}
         transition={{ type: "spring", stiffness: 350, damping: 25 }}
-        className="bg-[#18181A] border border-white/10 rounded-[24px] p-6 w-full max-w-[320px] shadow-2xl flex flex-col items-center"
+        className="card-glow bg-[#18181A] border border-white/10 rounded-[24px] p-6 w-full max-w-[320px] shadow-2xl flex flex-col items-center"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="w-12 h-12 rounded-full bg-red-500/10 border border-red-500/20 flex items-center justify-center text-red-400 mb-4">

@@ -121,7 +121,7 @@ export default function GlobalOverlay() {
         {toasts.map((t) => (
             <div
               key={t.id}
-              className="animate-toast-in bg-[#18181A]/90 backdrop-blur-xl border border-white/10 p-4 rounded-2xl shadow-2xl w-full max-w-sm pointer-events-auto flex items-center gap-4 cursor-pointer"
+              className="card-glow animate-toast-in bg-[#18181A]/90 backdrop-blur-xl border border-white/10 p-4 rounded-2xl shadow-2xl w-full max-w-sm pointer-events-auto flex items-center gap-4 cursor-pointer"
               onClick={() => router.push('/chat')}
             >
               <div className="h-10 w-10 rounded-full bg-white/10 flex items-center justify-center shrink-0">

@@ -10,18 +10,15 @@ export default function Welcome() {
   return (
     <MotionProvider>
     <main
-      className="shell-h mx-auto flex w-full max-w-md flex-col px-6 py-10 text-center font-notch overflow-y-auto overscroll-contain"
-      // Transparent: the root layout's fixed .gradient-backdrop paints the
-      // page-wide gradient behind this screen (correctly scaled on all devices).
+      className="shell-h mx-auto flex w-full max-w-md flex-col overflow-y-auto overscroll-contain px-6 py-10 text-center font-notch md:my-auto md:grid md:!h-[calc(100dvh-2rem)] md:!min-h-0 md:w-[calc(100%-2rem)] md:max-w-none md:grid-cols-2 md:grid-rows-[1fr_auto_1fr] md:gap-x-12 md:gap-y-8 md:card-glow md:rounded-[32px] md:border md:border-[#c9a66b]/40 md:bg-[#210c10]/80 md:px-12 md:py-9 md:shadow-[0_24px_80px_rgba(0,0,0,0.45)] lg:gap-x-16 lg:px-20"
     >
-      {/* Main Content Area - Centers vertically in available space */}
-      <div className="flex flex-1 flex-col items-center justify-center gap-12">
+      <div className="flex flex-1 flex-col items-center justify-center gap-12 md:contents">
         {/* Circular couple photo (Larger & Premium) */}
         <m.div
           initial={{ opacity: 0, scale: 0.85, y: -12 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           transition={{ duration: 0.7, ease: [0.16, 1, 0.3, 1] }}
-          className="relative h-[240px] w-[240px] max-h-[calc(100dvh-440px)] max-w-[calc(100dvh-440px)] animate-float overflow-hidden rounded-full border-[3px] border-[var(--gold)] shadow-[0_30px_60px_-15px_rgba(0,0,0,0.8),0_0_45px_rgba(201,166,107,0.3)]"
+          className="relative h-[240px] w-[240px] max-h-[calc(100dvh-440px)] max-w-[calc(100dvh-440px)] animate-float overflow-hidden rounded-full border-[3px] border-[var(--gold)] shadow-[0_30px_60px_-15px_rgba(0,0,0,0.8),0_0_45px_rgba(201,166,107,0.3)] md:col-start-1 md:row-span-3 md:row-start-1 md:aspect-square md:h-auto md:w-[min(27vw,54dvh,360px)] md:max-h-none md:max-w-full md:place-self-center"
         >
           <Image
             src="/images/welcome-couple.jpeg"
@@ -29,17 +26,17 @@ export default function Welcome() {
             fill
             priority
             className="object-cover"
-            sizes="(max-width: 768px) 240px, 240px"
+            sizes="(min-width: 768px) min(27vw, 54dvh, 360px), 240px"
           />
         </m.div>
 
         {/* Text Content */}
-        <div className="flex flex-col gap-4 px-2">
+        <div className="flex flex-col gap-4 px-2 md:col-start-2 md:row-start-2 md:px-0 md:text-left">
           <m.h1 
             initial={{ opacity: 0, y: 15, filter: "blur(8px)" }}
             animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
             transition={{ duration: 0.7, delay: 0.25, ease: [0.16, 1, 0.3, 1] }}
-            className="text-[44px] font-bold tracking-tight leading-[1.1] text-[var(--cream)]"
+            className="text-[44px] font-bold tracking-tight leading-[1.1] text-[var(--cream)] lg:text-[clamp(44px,4.5vw,64px)]"
           >
             Made for just
             <br />
@@ -59,12 +56,12 @@ export default function Welcome() {
         </div>
       </div>
 
-      {/* Bottom Action Row (Anchored to bottom) */}
+      {/* Bottom Action Row */}
       <m.div
         initial={{ opacity: 0, y: 30 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.65, delay: 0.35, ease: [0.16, 1, 0.3, 1] }}
-        className="mt-12 flex w-full items-center justify-between pb-6 pl-2 pr-1"
+        className="mt-12 flex w-full items-center justify-between pb-6 pl-2 pr-1 md:col-start-2 md:row-start-3 md:mt-0 md:max-w-sm md:self-start md:pb-0 md:pl-0"
       >
         {/* Progress dots */}
         <div className="flex items-center gap-[6px]">

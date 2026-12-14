@@ -1,11 +1,53 @@
 "use client";
 
 import Link from "next/link";
-import { MessageCircle } from "lucide-react";
+import { CalendarDays, MessageCircle } from "lucide-react";
 import { useEffect, useState } from "react";
+import { MemoriesCover } from "@/components/MemoryCard";
+import { getMemories, type Memory } from "@/lib/memories";
+import { getUpcomingPlan, type UpcomingPlan } from "@/lib/calendar";
+
+function UpcomingDate({ plan }: { plan: UpcomingPlan }) {
+  const date = new Date(`${plan.date_str}T${plan.start_time || "00:00"}`);
+  const day = date.toLocaleDateString(undefined, { weekday: "long" });
+  const month = date.toLocaleDateString(undefined, { month: "short" });
+  const time = plan.start_time ? date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : null;
+
+  return (
+    <div className="mt-3 flex items-center gap-4 rounded-xl border border-white/10 bg-black/20 p-3">
+      <div aria-hidden="true" className="min-w-11 shrink-0 border-r border-gold/40 pr-3 text-center">
+        <div className="text-lg font-semibold leading-tight">{date.getDate()}</div>
+        <div className="text-[11px] uppercase text-cream/75">{month}</div>
+      </div>
+      <div className="min-w-0 grow">
+        <p className="break-words font-semibold">{plan.title}</p>
+        <time dateTime={plan.start_time ? `${plan.date_str}T${plan.start_time}` : plan.date_str} className="text-sm text-cream/75">
+          <span className="sr-only">{month} {date.getDate()}, </span>{day}{time ? ` · ${time}` : ""}
+        </time>
+      </div>
+      <CalendarDays aria-hidden="true" className="h-5 w-5 shrink-0 text-gold" />
+    </div>
+  );
+}
 
 export default function HomePage() {
   const [partnerName, setPartnerName] = useState("");
+  const [latestMemory, setLatestMemory] = useState<Memory>();
+  const [upcoming, setUpcoming] = useState<UpcomingPlan | null>();
+  const [calendarError, setCalendarError] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void getMemories(undefined, 1).then(({ memories }) => {
+      if (active) setLatestMemory(memories[0]);
+    }).catch(() => {});
+    void getUpcomingPlan().then((plan) => {
+      if (active) setUpcoming(plan);
+    }).catch(() => {
+      if (active) setCalendarError(true);
+    });
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
     const fetchPartnerName = async () => {
@@ -64,7 +106,7 @@ export default function HomePage() {
         {/* Temporary entry point to the actual chat room until the design is finalized */}
         <Link href="/chat">
           <div 
-            className="flex items-center gap-4 rounded-2xl border border-white/10 bg-[#18181A]/90 p-4 backdrop-blur-md shadow-lg  hover:scale-[1.02] active:scale-[0.98]"
+            className="card-glow flex items-center gap-4 rounded-2xl border border-white/10 bg-[#18181A]/90 p-4 backdrop-blur-md shadow-lg  hover:scale-[1.02] active:scale-[0.98]"
           >
             <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[var(--wine)] text-white">
               <MessageCircle className="h-6 w-6" />
@@ -74,6 +116,13 @@ export default function HomePage() {
               <p className="text-[14px] text-white/70 line-clamp-1">Tap to enter the conversation...</p>
             </div>
           </div>
+        </Link>
+        <MemoriesCover memory={latestMemory} />
+        <Link href="/calendar" className="card-glow rounded-2xl border border-white/10 bg-[#18181A] p-4 text-cream shadow-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-gold">
+          <h2 className="font-semibold">Up next</h2>
+          {upcoming ? <UpcomingDate plan={upcoming} /> : (
+            <p className="mt-1 text-sm text-cream/75">{calendarError ? "Open Calendar to view your plans." : upcoming === null ? "No upcoming plans. Open Calendar to add one." : "Loading your plans…"}</p>
+          )}
         </Link>
       </div>
     </div>
